@@ -46,19 +46,26 @@ async function apiFetch<T>(
   }
 }
 
-// ========== AUTH (Real WhatsApp / Supabase OTP) ==========
+// ========== AUTH (Email + Password) ==========
 export const authApi = {
-  sendOtp: async (phone: string) => {
-    return apiFetch<{ expiresIn: number; channel?: string }>("/auth/send-otp", {
+  signup: async (payload: { name: string; email: string; phone: string; password: string; userType: "worker" | "hirer" }) => {
+    return apiFetch<{ user: { id: string; name: string; email: string; user_type: string; phone: string }; isNewUser: boolean; userType: string; userId: string }>("/auth/signup", {
       method: "POST",
-      body: JSON.stringify({ phone }),
+      body: JSON.stringify(payload),
     });
   },
 
-  verifyOtp: async (phone: string, otp: string, userType: "worker" | "hirer") => {
-    return apiFetch<{ user: { id: string; name: string; user_type: string; phone: string }; isNewUser: boolean; userType: string; userId: string }>("/auth/verify-otp", {
+  login: async (email: string, password: string) => {
+    return apiFetch<{ user: { id: string; name: string; email: string; user_type: string; phone: string }; isNewUser: boolean; userType: string; userId: string }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ phone, otp, userType }),
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  forgotPassword: async (email: string) => {
+    return apiFetch<{ success: boolean }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
     });
   },
 

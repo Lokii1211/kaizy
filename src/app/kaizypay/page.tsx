@@ -35,6 +35,14 @@ function PaymentContent() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [selectedMethod, setSelectedMethod] = useState<"razorpay" | "upi_qr" | "cash">("razorpay");
   const [workerUpiId, setWorkerUpiId] = useState<string | null>(null);
+  const [payMode, setPayMode] = useState<"dummy" | "test" | "live" | "unconfigured" | null>(null);
+
+  useEffect(() => {
+    fetch("/api/payments/mode")
+      .then(r => r.json())
+      .then(j => { if (j.data?.mode) setPayMode(j.data.mode); })
+      .catch(() => {});
+  }, []);
   const [upiCopied, setUpiCopied] = useState(false);
 
   // Load booking data from URL params and sessionStorage
@@ -125,6 +133,31 @@ function PaymentContent() {
 
       const json = await res.json();
 
+      // Dummy mode: simulated checkout, clearly labelled, no real
+      // money. Complete it via the same verify endpoint.
+      if (json.success && json.data?.mode === "dummy" && json.data?.dummyPayment) {
+        const verifyRes = await fetch("/api/payments/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bookingId: bookingData.bookingId,
+            orderId: json.data.orderId,
+            paymentId: json.data.dummyPayment.paymentId,
+            signature: json.data.dummyPayment.signature,
+          }),
+        });
+        const verifyJson = await verifyRes.json();
+        if (verifyJson.success) {
+          router.push(
+            `/booking/payment-success?bookingId=${bookingData.bookingId}&amount=${totalAmount}&worker=${encodeURIComponent(bookingData.worker.name)}&method=test`
+          );
+        } else {
+          setPaymentError("Dummy test payment could not be verified. No real money was charged.");
+          setProcessing(false);
+        }
+        return;
+      }
+
       if (json.success && json.data?.keyId && json.data?.orderId) {
         // Razorpay keys exist, open checkout
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -176,12 +209,14 @@ function PaymentContent() {
         }
       }
 
-      // No Razorpay keys or Razorpay SDK not loaded — simulate cash payment
-      await simulateCashPayment();
+      // Razorpay unavailable — say so honestly. Never silently mark
+      // the booking as cash-paid when the user chose online payment.
+      setPaymentError(json.error || "Online payment is unavailable right now. You can choose Pay Cash instead.");
+      setProcessing(false);
     } catch (err) {
       console.error("[payment] Error:", err);
-      // Fallback: simulate cash payment
-      await simulateCashPayment();
+      setPaymentError("Online payment failed to start. Check your connection or choose Pay Cash.");
+      setProcessing(false);
     }
   };
 
@@ -299,6 +334,17 @@ function PaymentContent() {
           <h1 className="text-[18px] font-black" style={{ color: "var(--text-1)" }}>Confirm Booking</h1></div>
         </div>
 
+        {(payMode === "dummy" || payMode === "test") && (
+          <div className="rounded-[14px] p-3 mb-3 text-center" style={{ background: "#FEF3C7", border: "1.5px dashed #F59E0B" }}>
+            <p className="text-[12px] font-black" style={{ color: "#92400E" }}>
+              🧪 {payMode === "dummy" ? "DUMMY PAYMENT — TEST MODE" : "RAZORPAY TEST MODE"}
+            </p>
+            <p className="text-[10px] font-semibold" style={{ color: "#92400E" }}>
+              No real money will be charged. This is a test checkout only.
+            </p>
+          </div>
+        )}
+
         {/* Worker */}
         <div className="flex items-center gap-3 rounded-[14px] p-3 mb-3" style={{ background: "var(--bg-card)", border: "1px solid var(--border-1)" }}>
           <div className="w-11 h-11 rounded-full flex items-center justify-center text-[16px] font-black text-white" style={{ background: "#8B5CF6" }}>
@@ -349,7 +395,7 @@ function PaymentContent() {
         {/* Payment methods */}
         <p className="text-[11px] font-bold mb-2" style={{ color: "var(--text-3)" }}>Pay with</p>
         {([
-          { key: "razorpay" as const, icon: "💳", name: "UPI / Card / Netbanking", c: "var(--brand)" },
+          { key: "razorpay" as const, icon: "💳", name: payMode === "dummy" ? "Dummy Checkout (Test)" : payMode === "test" ? "UPI / Card / Netbanking (Test)" : "UPI / Card / Netbanking", c: "var(--brand)" },
           ...(workerUpiId ? [{ key: "upi_qr" as const, icon: "📱", name: "Scan UPI QR (Direct)", c: "#22C55E" }] : []),
           { key: "cash" as const, icon: "💵", name: "Pay Cash", c: "var(--success)" },
         ]).map(m => (
@@ -398,7 +444,7 @@ function PaymentContent() {
                 </a>
               </div>
               <p className="text-[8px] mt-3 font-medium" style={{ color: "var(--text-3)" }}>
-                After paying, tap "Confirm Payment" below to release to worker
+                After paying, tap &quot;Confirm Payment&quot; below to release to worker
               </p>
             </div>
           );
@@ -423,7 +469,9 @@ function PaymentContent() {
             ? `Pay ₹${totalAmount.toLocaleString("en-IN")} Cash`
             : selectedMethod === "upi_qr"
             ? `✓ Confirm Payment ₹${totalAmount.toLocaleString("en-IN")}`
-            : `Pay ₹${totalAmount.toLocaleString("en-IN")} →`
+            : payMode === "dummy"
+              ? `🧪 Dummy Pay ₹${totalAmount.toLocaleString("en-IN")} (Test)`
+              : `Pay ₹${totalAmount.toLocaleString("en-IN")} →`
           }
         </button>
       </div>

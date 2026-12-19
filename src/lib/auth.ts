@@ -20,6 +20,7 @@ const JWT_SECRET = new TextEncoder().encode(JWT_SECRET_STRING);
 export interface JWTPayload {
   sub: string;        // userId (UUID from Supabase)
   phone: string;
+  email?: string;
   userType: 'worker' | 'hirer';
   iat: number;
   exp: number;
@@ -31,12 +32,14 @@ export interface JWTPayload {
 export async function generateJWT(
   userId: string,
   phone: string,
-  userType: 'worker' | 'hirer'
+  userType: 'worker' | 'hirer',
+  email?: string
 ): Promise<string> {
   if (!secretUsable) throw new Error('JWT_SECRET is not configured');
   const token = await new SignJWT({
     sub: userId,
     phone,
+    ...(email ? { email } : {}),
     userType,
   })
     .setProtectedHeader({ alg: 'HS256' })
@@ -65,6 +68,7 @@ export async function verifyJWT(token: string): Promise<JWTPayload | null> {
     return {
       sub: payload.sub,
       phone: typeof claims.phone === 'string' ? claims.phone : '',
+      email: typeof claims.email === 'string' ? claims.email : undefined,
       userType: claims.userType,
       iat: payload.iat as number,
       exp: payload.exp as number,
@@ -84,4 +88,40 @@ export async function getUserFromRequest(
   const tokenCookie = cookies.get('kaizy_token');
   if (!tokenCookie?.value) return null;
   return verifyJWT(tokenCookie.value);
+}
+
+/**
+ * Attach the session cookies to a response: kaizy_token (httpOnly,
+ * the only credential) + kaizy_role (JS-readable UI hint, never
+ * trusted for authorization).
+ */
+export function setSessionCookies(
+  response: {
+    cookies: {
+      set: (
+        name: string,
+        value: string,
+        options: Record<string, unknown>
+      ) => void;
+    };
+  },
+  token: string,
+  userType: 'worker' | 'hirer'
+) {
+  const isProd = process.env.NODE_ENV === 'production';
+  const thirtyDaysSeconds = 30 * 24 * 60 * 60;
+  response.cookies.set('kaizy_token', token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    maxAge: thirtyDaysSeconds,
+    path: '/',
+  });
+  response.cookies.set('kaizy_role', userType, {
+    httpOnly: false,
+    secure: isProd,
+    sameSite: 'lax',
+    maxAge: thirtyDaysSeconds,
+    path: '/',
+  });
 }

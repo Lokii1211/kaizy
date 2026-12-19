@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
-import crypto from 'crypto';
+import { verifyPaymentSignature, getRazorpayMode, isDummyOrderId } from '@/lib/razorpay';
 import { getUserFromRequest } from '@/lib/auth';
 import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from '@/lib/api-errors';
 
@@ -22,26 +22,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'bookingId, orderId, paymentId and signature required' }, { status: 400 });
     }
 
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
-    if (!keySecret) {
-      console.error('[CRITICAL] RAZORPAY_KEY_SECRET is not configured');
+    if (getRazorpayMode() === 'unconfigured') {
       return serviceUnavailable('Payments are temporarily unavailable. Please try again shortly.');
     }
 
     const unavailable = dbUnavailableIfUnconfigured('Payments are temporarily unavailable. Please try again shortly.');
     if (unavailable) return unavailable;
 
-    // Verify Razorpay signature
-    const expectedSignature = crypto
-      .createHmac('sha256', keySecret)
-      .update(`${orderId}|${paymentId}`)
-      .digest('hex');
-
-    const sigBuf = Buffer.from(String(signature));
-    const expBuf = Buffer.from(expectedSignature);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    // Verify signature (real Razorpay HMAC, or dummy HMAC for dummy
+    // orders while dummy mode is enabled — see lib/razorpay).
+    const valid = verifyPaymentSignature({
+      razorpay_order_id: orderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: signature,
+    });
+    if (!valid) {
       return NextResponse.json({ success: false, error: 'Payment verification failed' }, { status: 400 });
     }
+    const dummy = isDummyOrderId(orderId);
 
     // Bind payment to THIS booking's order + payer; block replay of a
     // valid signature against another booking, and double-crediting.
@@ -78,8 +76,9 @@ export async function POST(req: NextRequest) {
       .select()
       .single();
 
-    // Notify worker about payment
-    if (booking?.worker_id) {
+    // Notify worker about payment (never for dummy/test payments —
+    // no real money moved, so no "payment secured" message)
+    if (!dummy && booking?.worker_id) {
       await createNotification(
         booking.worker_id,
         'PAYMENT_RECEIVED',
@@ -89,8 +88,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Add to earnings ledger
-    if (booking) {
+    // Add to earnings ledger (skipped for dummy payments)
+    if (!dummy && booking) {
       await supabaseAdmin.from('earnings').insert({
         worker_id: booking.worker_id,
         booking_id: bookingId,
@@ -102,7 +101,11 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Payment verified successfully',
+      message: dummy
+        ? 'Dummy test payment verified — no real money was charged'
+        : 'Payment verified successfully',
+      mode: getRazorpayMode(),
+      testMode: dummy || getRazorpayMode() === 'test',
     });
   } catch (error) {
     console.error('[payments/verify error]', error);

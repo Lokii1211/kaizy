@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { createEscrowOrder, getRazorpayMode } from '@/lib/razorpay';
 import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from '@/lib/api-errors';
 
-// ═══════════════════════════════════════
-// POST /api/payments/create-order — Create Razorpay order
-// ═══════════════════════════════════════
+// POST /api/payments/create-order — Create Razorpay order.
+// Modes: dummy (simulated, no real money) / test (rzp_test_ keys) /
+// live (rzp_live_ keys). Response always carries mode + testMode so
+// the UI can label test checkouts clearly.
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,7 +20,8 @@ export async function POST(req: NextRequest) {
     if (!bookingId) {
       return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
     }
-    if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+    const mode = getRazorpayMode();
+    if (mode === 'unconfigured') {
       return serviceUnavailable('Payments are temporarily unavailable. Please try again shortly.');
     }
     const unavailable = dbUnavailableIfUnconfigured('Payments are temporarily unavailable. Please try again shortly.');
@@ -43,45 +46,40 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Booking already paid' }, { status: 409 });
     }
 
-    const amountPaise = Math.round(Number(booking.total_amount) * 100);
-    if (!(amountPaise > 0)) {
+    const amountInr = Number(booking.total_amount);
+    if (!(amountInr > 0)) {
       return NextResponse.json({ success: false, error: 'Booking amount not set' }, { status: 400 });
     }
 
-    // Create Razorpay order
-    const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
-
-    const rzpResponse = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: { 'Authorization': `Basic ${auth}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: `kaizy_${bookingId.substring(0, 8)}`,
-        notes: { bookingId, hirerId: booking.hirer_id, workerId: booking.worker_id },
-      }),
-    });
-
-    const order = await rzpResponse.json();
-
-    if (order.error) {
-      console.error('[razorpay error]', order.error);
+    let order;
+    try {
+      order = await createEscrowOrder({
+        bookingId,
+        amount: amountInr,
+        workerName: '',
+        hirerName: '',
+        description: `Kaizy booking ${String(bookingId).substring(0, 8)}`,
+      });
+    } catch (err) {
+      console.error('[payments/create-order razorpay error]', err);
       return serviceUnavailable('Payment setup failed. Please try again shortly.');
     }
 
-    // Update booking with order ID
     await supabaseAdmin
       .from('bookings')
-      .update({ razorpay_order_id: order.id, payment_status: 'order_created' })
+      .update({ razorpay_order_id: order.orderId, payment_status: 'order_created' })
       .eq('id', bookingId);
 
     return NextResponse.json({
       success: true,
       data: {
-        orderId: order.id,
-        amount: amountPaise,
-        currency: 'INR',
-        keyId: process.env.RAZORPAY_KEY_ID,
+        orderId: order.orderId,
+        amount: order.amountPaise,
+        currency: order.currency,
+        keyId: order.razorpayKeyId,
+        mode: order.mode,
+        testMode: order.testMode,
+        ...(order.dummyPayment ? { dummyPayment: order.dummyPayment } : {}),
       },
     });
   } catch (error) {

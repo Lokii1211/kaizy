@@ -8,6 +8,49 @@ const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "";
 const razorpayConfigured = Boolean(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET);
 const PLATFORM_FEE_PERCENT = 10; // 10% platform fee
 
+// ── Payment mode ──────────────────────────────────────────────
+// dummy : no Razorpay account needed; simulated checkout, NO real
+//         money moves. On when RAZORPAY_DUMMY_MODE=true, or in dev
+//         when no keys are configured.
+// test  : Razorpay test keys (rzp_test_…) — real checkout UI, test
+//         cards/UPI only, no real money.
+// live  : Razorpay live keys (rzp_live_…).
+export type RazorpayMode = "dummy" | "test" | "live" | "unconfigured";
+
+export function getRazorpayMode(): RazorpayMode {
+  if (process.env.RAZORPAY_DUMMY_MODE === "true") return "dummy";
+  if (!razorpayConfigured) {
+    return process.env.NODE_ENV === "production" ? "unconfigured" : "dummy";
+  }
+  if (RAZORPAY_KEY_ID.startsWith("rzp_test_")) return "test";
+  if (RAZORPAY_KEY_ID.startsWith("rzp_live_")) return "live";
+  return "test";
+}
+
+export function isTestMode(): boolean {
+  const mode = getRazorpayMode();
+  return mode === "dummy" || mode === "test";
+}
+
+// Secret used to sign/verify DUMMY payments. In production dummy mode
+// must set RAZORPAY_DUMMY_SECRET explicitly; dev gets a fixed fallback
+// so the flow works out of the box locally.
+function dummySecret(): string {
+  if (process.env.RAZORPAY_DUMMY_SECRET) return process.env.RAZORPAY_DUMMY_SECRET;
+  return process.env.NODE_ENV === "production" ? "" : "kaizy-dummy-secret-dev-only";
+}
+
+export function signDummyPayment(orderId: string, paymentId: string): string {
+  return crypto
+    .createHmac("sha256", dummySecret())
+    .update(`${orderId}|${paymentId}`)
+    .digest("hex");
+}
+
+export function isDummyOrderId(orderId: string): boolean {
+  return orderId.startsWith("order_dummy_");
+}
+
 interface CreateOrderParams {
   bookingId: string;
   amount: number; // in INR (will be converted to paise)
@@ -26,6 +69,11 @@ interface OrderResult {
   receipt: string;
   status: string;
   razorpayKeyId: string;
+  mode: RazorpayMode;
+  testMode: boolean;
+  // Dummy mode only: simulated payment the client "completes" and
+  // sends back to /api/payments/verify. Clearly labelled, no money.
+  dummyPayment?: { paymentId: string; signature: string };
 }
 
 interface VerifyPaymentParams {
@@ -41,12 +89,12 @@ export async function createEscrowOrder(params: CreateOrderParams): Promise<Orde
   const platformFee = Math.round(amount * PLATFORM_FEE_PERCENT / 100);
   const workerPayout = amount - platformFee;
 
-  if (!razorpayConfigured) {
-    // Fail closed in production; mock orders are a dev-only convenience.
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("Razorpay is not configured");
-    }
-    return createMockOrder(bookingId, amount, platformFee, workerPayout);
+  const mode = getRazorpayMode();
+  if (mode === "dummy") {
+    return createDummyOrder(bookingId, amount, platformFee, workerPayout);
+  }
+  if (mode === "unconfigured") {
+    throw new Error("Razorpay is not configured");
   }
 
   try {
@@ -71,11 +119,7 @@ export async function createEscrowOrder(params: CreateOrderParams): Promise<Orde
     });
 
     if (!response.ok) {
-      if (process.env.NODE_ENV === "production") {
-        throw new Error(`Razorpay order failed: ${response.status}`);
-      }
-      console.warn("[KaizyPay] Razorpay API unavailable, using mock order (dev only)");
-      return createMockOrder(bookingId, amount, platformFee, workerPayout);
+      throw new Error(`Razorpay order failed: ${response.status}`);
     }
 
     const order = await response.json();
@@ -89,19 +133,31 @@ export async function createEscrowOrder(params: CreateOrderParams): Promise<Orde
       receipt: order.receipt,
       status: order.status,
       razorpayKeyId: RAZORPAY_KEY_ID,
+      mode,
+      testMode: mode === "test",
     };
   } catch (error) {
-    if (process.env.NODE_ENV === "production") throw error;
-    console.warn("[KaizyPay] Razorpay connection failed, using mock (dev only):", error);
-    return createMockOrder(bookingId, amount, platformFee, workerPayout);
+    console.error("[KaizyPay] Razorpay order creation failed:", error);
+    throw error;
   }
 }
 
 // Verify payment signature from Razorpay
 export function verifyPaymentSignature(params: VerifyPaymentParams): boolean {
-  if (!RAZORPAY_KEY_SECRET) return false;
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = params;
 
+  // Dummy orders verify against the dummy secret — and only while
+  // dummy mode is actually enabled, so a dummy signature can never
+  // settle a booking once real keys are live.
+  if (isDummyOrderId(razorpay_order_id)) {
+    if (getRazorpayMode() !== "dummy" || !dummySecret()) return false;
+    const expected = signDummyPayment(razorpay_order_id, razorpay_payment_id);
+    const a = Buffer.from(expected);
+    const b = Buffer.from(String(razorpay_signature || ""));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  if (!RAZORPAY_KEY_SECRET) return false;
   const body = `${razorpay_order_id}|${razorpay_payment_id}`;
   const expectedSignature = crypto
     .createHmac("sha256", RAZORPAY_KEY_SECRET)
@@ -165,10 +221,17 @@ export async function initiateWorkerPayout(params: {
   };
 }
 
-// Mock order for development (when Razorpay keys not configured)
-function createMockOrder(bookingId: string, amount: number, platformFee: number, workerPayout: number): OrderResult {
+// Dummy order — simulated checkout, NO real money moves. The client
+// shows a clearly-labelled TEST checkout and returns dummyPayment to
+// /api/payments/verify, which checks the HMAC signature above.
+function createDummyOrder(bookingId: string, amount: number, platformFee: number, workerPayout: number): OrderResult {
+  if (!dummySecret()) {
+    throw new Error("RAZORPAY_DUMMY_SECRET must be set to use dummy mode in production");
+  }
+  const orderId = `order_dummy_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+  const paymentId = `pay_dummy_${crypto.randomBytes(6).toString("hex")}`;
   return {
-    orderId: `order_mock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    orderId,
     amount,
     amountPaise: amount * 100,
     currency: "INR",
@@ -176,6 +239,9 @@ function createMockOrder(bookingId: string, amount: number, platformFee: number,
     workerPayout,
     receipt: `KON-${bookingId}`,
     status: "created",
-    razorpayKeyId: RAZORPAY_KEY_ID,
+    razorpayKeyId: "rzp_test_dummy",
+    mode: "dummy",
+    testMode: true,
+    dummyPayment: { paymentId, signature: signDummyPayment(orderId, paymentId) },
   };
 }

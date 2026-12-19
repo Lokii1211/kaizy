@@ -160,9 +160,12 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 NEXT_PUBLIC_MAPBOX_TOKEN=pk.eyJ1IjoieW91ci11c2VybmFtZSIsImEiOiJ5b3VyLXRva2VuIn0.xxx
 
 # Razorpay
-NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_your_key_id
-RAZORPAY_KEY_SECRET=your_razorpay_secret
-RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+# Razorpay — dummy mode (simulated, no real money), test keys
+# (rzp_test_…), or live keys (rzp_live_…). See .env.example.
+RAZORPAY_DUMMY_MODE=true
+RAZORPAY_DUMMY_SECRET=replace-with-random-secret
+# RAZORPAY_KEY_ID=rzp_test_your_key_id
+# RAZORPAY_KEY_SECRET=your-key-secret
 
 # Anthropic Claude AI
 ANTHROPIC_API_KEY=sk-ant-api03-your-key
