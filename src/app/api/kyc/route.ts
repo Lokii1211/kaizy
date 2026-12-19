@@ -72,6 +72,7 @@ export async function POST(request: NextRequest) {
     // ========== PULL DIGILOCKER CERTIFICATES ==========
     if (action === "pull_certificates") {
       const { accessToken } = body;
+      if (!accessToken && process.env.NODE_ENV === "production") return NextResponse.json({ success: false, error: "DigiLocker access token required" }, { status: 400 });
       const result = await pullDigiLockerCerts(accessToken || "mock_token");
 
       return NextResponse.json({

@@ -196,7 +196,7 @@ function validateVerhoeff(number: string): boolean {
 
 // Mock KYC result for development only
 function createMockKYCResult(requestId: string): KYCResult {
-  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_MOCK_KYC !== 'true') {
+  if (process.env.NODE_ENV === 'production') {
     return {
       success: false,
       verified: false,
@@ -223,7 +223,7 @@ function createMockKYCResult(requestId: string): KYCResult {
 
 // Mock certificates for development only
 function createMockCerts(): CertificateResult {
-  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_MOCK_KYC !== 'true') {
+  if (process.env.NODE_ENV === 'production') {
     return { success: false, certificates: [] };
   }
 
