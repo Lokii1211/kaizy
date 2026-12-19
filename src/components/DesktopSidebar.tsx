@@ -125,8 +125,8 @@ export default function DesktopSidebar() {
       >
         <div className="grid grid-cols-3 gap-2 text-center">
           {[
-            { v: "50K+", l: "Jobs" },
-            { v: "4.8★", l: "Rating" },
+            { v: "35", l: "Categories" },
+            { v: "Tamil", l: "First Support" },
             { v: "15m", l: "ETA" },
           ].map(s => (
             <div key={s.l}>

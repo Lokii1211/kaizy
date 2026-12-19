@@ -18,9 +18,9 @@ const slides = [
     bg: "linear-gradient(160deg, #FF6B00 0%, #C84B00 100%)",
     accent: "#FFD4B8",
     stats: [
-      { value: "50K+", label: "Jobs Done" },
-      { value: "4.8★", label: "Rating" },
-      { value: "15 min", label: "Avg ETA" },
+      { value: "35", label: "Service Categories" },
+      { value: "Tamil", label: "First Support" },
+      { value: "Local", label: "Coimbatore First" },
     ],
     floating: [
       { emoji: "⚡", top: "12%", left: "8%", size: 42, delay: "0s" },
@@ -63,7 +63,7 @@ const slides = [
     accent: "#A7F3D0",
     stats: [
       { value: "100%", label: "ID Checked" },
-      { value: "₹5L", label: "Insured" },
+      { value: "ID", label: "Check Planned" },
       { value: "5★", label: "Guaranteed" },
     ],
     floating: [

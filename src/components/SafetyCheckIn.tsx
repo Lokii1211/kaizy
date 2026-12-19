@@ -38,7 +38,7 @@ export default function SafetyCheckIn({
 
   const triggerOpsAlert = useCallback(async () => {
     try {
-      await fetch("/api/emergency", {
+      await fetch("/api/emergency/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
