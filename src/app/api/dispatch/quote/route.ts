@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { sendPushNotification } from "@/lib/push-server";
+import { getUserFromRequest } from "@/lib/auth";
 
 // ═══════════════════════════════════════════════════════
 // POST /api/dispatch/quote
@@ -9,6 +10,11 @@ import { sendPushNotification } from "@/lib/push-server";
 
 export async function POST(req: NextRequest) {
   try {
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+
     const body = await req.json().catch(() => ({}));
     const {
       bookingId,
@@ -39,6 +45,19 @@ export async function POST(req: NextRequest) {
     const netToWorker = quoteNum + partsNum - kaizyContribution;
 
     const supabase = getSupabase();
+
+    // Only the assigned worker may quote on this booking.
+    const { data: existing } = await supabase
+      .from("bookings")
+      .select("worker_id")
+      .eq("id", bookingId)
+      .single();
+    if (!existing) {
+      return NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 });
+    }
+    if (existing.worker_id !== jwt.sub) {
+      return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can submit a quote" }, { status: 403 });
+    }
 
     // Update bookings table
     const { data: booking, error: updateErr } = await supabase

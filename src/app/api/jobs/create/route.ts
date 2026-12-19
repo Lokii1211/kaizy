@@ -22,9 +22,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const jwtPayload = await getUserFromRequest(req.cookies);
+    if (!jwtPayload?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+    const hirerId = jwtPayload.sub;
+
     const body = await req.json();
     const { trade, problemType, lat, lng, address, description, isEmergency, scheduledFor } = body;
-    let { hirerId } = body;
 
     // Validate scheduled time if provided (must be in the future, within 7 days)
     let scheduledDate: Date | null = null;
@@ -40,14 +45,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Trade, latitude, longitude required' }, { status: 400 });
     }
 
-    // Resolve hirerId: prefer body, fallback to authenticated user
-    if (!hirerId) {
-      const jwtPayload = await getUserFromRequest(req.cookies);
-      if (jwtPayload) {
-        hirerId = jwtPayload.sub;
-      }
-    }
-
     // Calculate pricing
     const pricing = await calculateJobPricing(trade, problemType || 'general', 0, isEmergency);
 
@@ -55,7 +52,7 @@ export async function POST(req: NextRequest) {
     const { data: job, error: jobError } = await supabaseAdmin
       .from('jobs')
       .insert({
-        hirer_id: hirerId || null,
+        hirer_id: hirerId,
         trade: trade.toLowerCase(),
         problem_type: problemType || 'general',
         description: description || '',

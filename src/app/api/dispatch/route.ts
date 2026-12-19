@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { generateNumericOtp } from '@/lib/otp';
 
 // ============================================================
 // Kaizy — RAPIDO-STYLE DISPATCH ENGINE (Supabase-persisted)
@@ -226,7 +227,7 @@ export async function POST(request: NextRequest) {
       const workerTrade = String(wp?.trade_primary || session.trade || 'technician');
       const workerLat = Number(wp?.latitude || session.hirer_lat);
       const workerLng = Number(wp?.longitude || session.hirer_lng);
-      const otp = String(Math.floor(1000 + Math.random() * 9000));
+      const otp = generateNumericOtp(4);
       const eta = Math.round(haversine(session.hirer_lat, session.hirer_lng, workerLat, workerLng) * 6 + 3);
 
       // Create or update real booking in database

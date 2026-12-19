@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
+import { getUserFromRequest } from '@/lib/auth';
+import { dbUnavailableIfUnconfigured, dbErrorResponse } from '@/lib/api-errors';
 
 // ═══════════════════════════════════════
 // POST /api/dispatch/reassign
@@ -22,12 +24,22 @@ function haversine(lat1: number, lon1: number, lat2: number, lon2: number): numb
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ success: false, error: 'JSON body required: { bookingId }' }, { status: 400 });
+    }
     const { bookingId, cancelledWorkerId, reason } = body;
 
     if (!bookingId) {
       return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
     }
+    const unavailable = dbUnavailableIfUnconfigured('Reassignment is temporarily unavailable. Please try again shortly.');
+    if (unavailable) return unavailable;
 
     // Fetch original booking
     const { data: booking, error: bookingErr } = await supabaseAdmin
@@ -43,6 +55,12 @@ export async function POST(req: NextRequest) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const job = (booking as any).jobs || {};
     const hirerId = job.hirer_id || booking.hirer_id;
+
+    // Only the booking's hirer or its (cancelling) worker may trigger
+    // reassignment — it moves money (refund/credit/bonus).
+    if (jwt.sub !== hirerId && jwt.sub !== booking.worker_id) {
+      return NextResponse.json({ success: false, error: 'Forbidden: only a party to this booking can request reassignment' }, { status: 403 });
+    }
     const trade = job.trade || 'all';
     const hirerLat = Number(job.latitude || 11.0168);
     const hirerLng = Number(job.longitude || 76.9558);
@@ -178,6 +196,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('[reassign error]', error);
-    return NextResponse.json({ success: false, error: 'Reassignment failed' }, { status: 500 });
+    return dbErrorResponse(error, 'Reassignment failed. Please try again.');
   }
 }

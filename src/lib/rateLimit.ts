@@ -40,11 +40,12 @@ export function checkRateLimit(
     return { allowed: true, remaining: maxTokens - 1, retryAfterMs: 0 };
   }
 
-  // Refill tokens based on elapsed time
+  // Continuous refill: maxTokens tokens per refillRateMs window.
+  // (Previously a full bucket was granted per elapsed window, allowing
+  // a 2x burst across the window boundary.)
   const elapsed = now - entry.lastRefill;
-  const tokensToAdd = Math.floor(elapsed / refillRateMs) * maxTokens;
-  if (tokensToAdd > 0) {
-    entry.tokens = Math.min(maxTokens, entry.tokens + tokensToAdd);
+  if (elapsed > 0) {
+    entry.tokens = Math.min(maxTokens, entry.tokens + (elapsed / refillRateMs) * maxTokens);
     entry.lastRefill = now;
   }
 
@@ -54,7 +55,7 @@ export function checkRateLimit(
   }
 
   // Rate limited
-  const retryAfterMs = refillRateMs - elapsed;
+  const retryAfterMs = Math.ceil(((1 - entry.tokens) / maxTokens) * refillRateMs);
   return { allowed: false, remaining: 0, retryAfterMs: Math.max(0, retryAfterMs) };
 }
 

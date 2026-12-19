@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, calculateDistance } from "@/lib/supabase";
+import { dbUnavailableIfUnconfigured, dbErrorResponse } from "@/lib/api-errors";
 
 export async function GET(
   req: NextRequest,
@@ -7,6 +8,11 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
+    if (!id || id.length > 64) {
+      return NextResponse.json({ success: false, error: "Worker not found" }, { status: 404 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured("Worker profiles are temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
     const { searchParams } = new URL(req.url);
     const hirerLat = searchParams.get("lat") ? parseFloat(searchParams.get("lat")!) : null;
     const hirerLng = searchParams.get("lng") ? parseFloat(searchParams.get("lng")!) : null;
@@ -16,7 +22,7 @@ export async function GET(
     // 1. Fetch worker profile joined with users
     const { data: worker, error: workerError } = await supabase
       .from("worker_profiles")
-      .select("*, users(id, name, phone, city, profile_photo)")
+      .select("*, users(id, name, city, profile_photo)")
       .eq("id", id)
       .single();
 
@@ -74,26 +80,7 @@ export async function GET(
       console.error("[worker pricing query]", e);
     }
 
-    // Default pricing if empty
-    if (pricingList.length === 0) {
-      const base = Number(worker.rate_hourly) || 299;
-      pricingList = [
-        {
-          id: "default-1",
-          problem_type: "general_inspection",
-          display_name: "General Inspection & Diagnosis",
-          price_min: base,
-          price_max: Math.round(base * 1.4),
-        },
-        {
-          id: "default-2",
-          problem_type: "standard_repair",
-          display_name: "Standard Component Repair",
-          price_min: Math.round(base * 1.3),
-          price_max: Math.round(base * 2.0),
-        },
-      ];
-    }
+    // No pricing rows = honest empty list; never fabricate services/prices.
 
     // 3. Fetch portfolio photos from worker_photos
     let portfolioPhotos: { id: string; photo_url: string; caption?: string }[] = [];
@@ -180,37 +167,7 @@ export async function GET(
       console.error("[reviews query]", e);
     }
 
-    // Fallback default reviews if none found
-    if (reviews.length === 0) {
-      ratingCounts[5] = 42;
-      ratingCounts[4] = 6;
-      ratingCounts[3] = 2;
-      ratingCounts[2] = 0;
-      ratingCounts[1] = 0;
-
-      reviews = [
-        {
-          id: "r-seed-1",
-          name: "Ananya S.",
-          rating: 5,
-          comment: "Arrived within 10 minutes and quickly fixed the sparking MCB switchboard. Very clean and safe work!",
-          date: "Yesterday",
-          tags: ["On time", "Clean work", "Fair price"],
-        },
-        {
-          id: "r-seed-2",
-          name: "Karthik R.",
-          rating: 5,
-          comment: "Diagnosed the wiring issue accurately. No extra surprise charges.",
-          date: "3 days ago",
-          tags: ["Professional", "Transparent"],
-        },
-      ];
-      tagFrequencies["On time"] = 45;
-      tagFrequencies["Clean work"] = 38;
-      tagFrequencies["Fair price"] = 29;
-      tagFrequencies["Professional"] = 24;
-    }
+    // No reviews in DB = honest empty list + zero counts (no seed reviews).
 
     // Top tags sorted by frequency
     const topTags = Object.entries(tagFrequencies)
@@ -219,28 +176,28 @@ export async function GET(
       .map(([tag, count]) => ({ tag, count }));
 
     // Calculate distance
-    let distance = 1.4;
+    let distance = 0;
     if (hirerLat !== null && hirerLng !== null && worker.latitude && worker.longitude) {
       distance = calculateDistance(hirerLat, hirerLng, Number(worker.latitude), Number(worker.longitude));
     }
 
     const primaryTrade = worker.trade_primary || worker.trade || "electrician";
-    const minStartingPrice = pricingList[0]?.price_min || Number(worker.rate_hourly) || 249;
+    const minStartingPrice = pricingList[0]?.price_min || Number(worker.rate_hourly) || 0;
 
     const formatted = {
       id: worker.id,
       name: userObj?.name || "Kaizy Captain",
       photo: userObj?.profile_photo || null,
       trade: primaryTrade,
-      experience: worker.experience_years || 5,
-      rating: Number(worker.avg_rating || worker.rating || 4.9),
-      jobs_done: worker.total_jobs || worker.jobs_completed || 54,
-      completion_rate: worker.completion_rate ?? 98,
-      kaizy_score: worker.kaizy_score || 820,
+      experience: worker.experience_years || 0,
+      rating: Number(worker.avg_rating || worker.rating || 0),
+      jobs_done: worker.total_jobs || worker.jobs_completed || 0,
+      completion_rate: worker.completion_rate ?? 0,
+      kaizy_score: worker.kaizy_score || 0,
       verification_lvl: Number(worker.verification_lvl) || (worker.aadhaar_verified ? 2 : 1),
       verified: Boolean(worker.aadhaar_verified || (worker.verification_lvl && worker.verification_lvl >= 1)),
       aadhaar_verified: Boolean(worker.aadhaar_verified),
-      cert_verified: Boolean(worker.cert_verified ?? true),
+      cert_verified: Boolean(worker.cert_verified),
       is_online: Boolean(worker.is_online),
       avail_days: worker.avail_days || ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
       avail_from: worker.shift_start || "08:00",
@@ -265,6 +222,6 @@ export async function GET(
     return NextResponse.json({ success: true, data: formatted });
   } catch (error) {
     console.error("[worker profile error]", error);
-    return NextResponse.json({ success: false, error: "Failed to fetch worker" }, { status: 500 });
+    return dbErrorResponse(error, "Failed to fetch worker");
   }
 }

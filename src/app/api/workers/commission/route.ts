@@ -1,38 +1,15 @@
 import { NextResponse, NextRequest } from "next/server";
 import { supabaseAdmin as supabase } from "@/lib/supabase";
+import { getUserFromRequest } from "@/lib/auth";
 
 // GET /api/workers/commission — Get worker's commission ledger
 export async function GET(request: NextRequest) {
   try {
-    const tokenCookie = request.cookies.get("kaizy_token");
-    let userId = "";
-    try {
-      if (tokenCookie?.value) {
-        const payload = JSON.parse(atob(tokenCookie.value.split(".")[1]));
-        userId = payload.sub || payload.userId || "";
-      }
-    } catch {}
-
-    if (!userId) {
-      // Return mock data for demo
-      return NextResponse.json({
-        success: true,
-        data: {
-          pending_amount: 19,
-          paid_amount: 36,
-          total_jobs: 6,
-          is_blocked: false,
-          entries: [
-            { id: "c1", job_id: "J-4821", trade: "electrician", date: "Today, 2:30 PM", job_amount: 600, commission: 12, status: "pending" },
-            { id: "c2", job_id: "J-4820", trade: "electrician", date: "Today, 11:00 AM", job_amount: 350, commission: 7, status: "pending" },
-            { id: "c3", job_id: "J-4819", trade: "electrician", date: "Yesterday", job_amount: 200, commission: 5, status: "paid" },
-            { id: "c4", job_id: "J-4818", trade: "electrician", date: "Yesterday", job_amount: 500, commission: 10, status: "paid" },
-            { id: "c5", job_id: "J-4817", trade: "electrician", date: "28 Mar", job_amount: 800, commission: 16, status: "paid" },
-            { id: "c6", job_id: "J-4816", trade: "electrician", date: "27 Mar", job_amount: 250, commission: 5, status: "paid" },
-          ],
-        },
-      });
+    const jwt = await getUserFromRequest(request.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
     }
+    const userId = jwt.sub;
 
     // Real data from Supabase
     const { data: commissions, error } = await supabase
@@ -83,26 +60,17 @@ export async function POST(request: NextRequest) {
     const { action } = body;
 
     if (action === "pay") {
-      // In production: create Razorpay order for commission payment
-      // For now: mark all pending as paid
-      const tokenCookie = request.cookies.get("kaizy_token");
-      let userId = "";
-      try {
-        if (tokenCookie?.value) {
-          const payload = JSON.parse(atob(tokenCookie.value.split(".")[1]));
-          userId = payload.sub || payload.userId || "";
-        }
-      } catch {}
-
-      if (userId) {
-        await supabase
-          .from("commission_ledger")
-          .update({ paid: true, paid_at: new Date().toISOString() })
-          .eq("worker_id", userId)
-          .eq("paid", false);
+      const jwt = await getUserFromRequest(request.cookies);
+      if (!jwt?.sub) {
+        return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
       }
-
-      return NextResponse.json({ success: true, message: "Commission paid" });
+      // Fail closed: commission must not be marked paid without a
+      // verified payment. Wire a Razorpay order + signature verify
+      // (like /api/payments/verify) before enabling this.
+      return NextResponse.json(
+        { success: false, error: "Commission payment is not available yet" },
+        { status: 501 }
+      );
     }
 
     return NextResponse.json({ success: false, error: "Invalid action" }, { status: 400 });

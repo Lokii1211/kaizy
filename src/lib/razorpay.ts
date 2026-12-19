@@ -3,8 +3,9 @@
 
 import crypto from "crypto";
 
-const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || "rzp_test_placeholder";
-const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "secret_placeholder";
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || "";
+const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "";
+const razorpayConfigured = Boolean(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET);
 const PLATFORM_FEE_PERCENT = 10; // 10% platform fee
 
 interface CreateOrderParams {
@@ -40,6 +41,14 @@ export async function createEscrowOrder(params: CreateOrderParams): Promise<Orde
   const platformFee = Math.round(amount * PLATFORM_FEE_PERCENT / 100);
   const workerPayout = amount - platformFee;
 
+  if (!razorpayConfigured) {
+    // Fail closed in production; mock orders are a dev-only convenience.
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Razorpay is not configured");
+    }
+    return createMockOrder(bookingId, amount, platformFee, workerPayout);
+  }
+
   try {
     const response = await fetch("https://api.razorpay.com/v1/orders", {
       method: "POST",
@@ -62,8 +71,10 @@ export async function createEscrowOrder(params: CreateOrderParams): Promise<Orde
     });
 
     if (!response.ok) {
-      // Fallback to mock order for development
-      console.warn("[KaizyPay] Razorpay API unavailable, using mock order");
+      if (process.env.NODE_ENV === "production") {
+        throw new Error(`Razorpay order failed: ${response.status}`);
+      }
+      console.warn("[KaizyPay] Razorpay API unavailable, using mock order (dev only)");
       return createMockOrder(bookingId, amount, platformFee, workerPayout);
     }
 
@@ -80,13 +91,15 @@ export async function createEscrowOrder(params: CreateOrderParams): Promise<Orde
       razorpayKeyId: RAZORPAY_KEY_ID,
     };
   } catch (error) {
-    console.warn("[KaizyPay] Razorpay connection failed, using mock:", error);
+    if (process.env.NODE_ENV === "production") throw error;
+    console.warn("[KaizyPay] Razorpay connection failed, using mock (dev only):", error);
     return createMockOrder(bookingId, amount, platformFee, workerPayout);
   }
 }
 
 // Verify payment signature from Razorpay
 export function verifyPaymentSignature(params: VerifyPaymentParams): boolean {
+  if (!RAZORPAY_KEY_SECRET) return false;
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = params;
 
   const body = `${razorpay_order_id}|${razorpay_payment_id}`;
@@ -95,7 +108,9 @@ export function verifyPaymentSignature(params: VerifyPaymentParams): boolean {
     .update(body)
     .digest("hex");
 
-  return expectedSignature === razorpay_signature;
+  const a = Buffer.from(expectedSignature);
+  const b = Buffer.from(String(razorpay_signature || ""));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // Calculate escrow breakdown
@@ -126,13 +141,23 @@ export async function initiateWorkerPayout(params: {
 }) {
   const { workerId, amount, upiId, bookingId } = params;
 
-  // In production: Use Razorpay Payouts API (Route / X)
-  // POST https://api.razorpay.com/v1/payouts
-  console.log(`[KaizyPay] Payout ₹${amount} to ${upiId} (Worker: ${workerId}, Booking: ${bookingId})`);
-
+  // Payouts API is NOT integrated. Never report a fake payout as
+  // processing in production — fail closed until Route/X is wired.
+  if (process.env.NODE_ENV === "production") {
+    return {
+      success: false,
+      payoutId: null,
+      amount,
+      upiId,
+      status: "not_configured",
+      estimatedArrival: null,
+      error: "Payouts are not configured",
+    };
+  }
+  console.log(`[KaizyPay][dev] Simulated payout ₹${amount} to ${upiId} (Worker: ${workerId}, Booking: ${bookingId})`);
   return {
     success: true,
-    payoutId: `pout_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    payoutId: `pout_dev_${Date.now()}`,
     amount,
     upiId,
     status: "processing",

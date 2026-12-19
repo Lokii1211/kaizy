@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
 import { rateLimits, getClientIP } from '@/lib/rateLimit';
+import { getUserFromRequest } from '@/lib/auth';
 
 // ═══════════════════════════════════════
 // BOOKING CANCELLATION — With penalty logic
@@ -18,8 +19,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Too many requests' }, { status: 429 });
     }
 
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { bookingId, reason, cancelledBy } = body; // cancelledBy: 'hirer' | 'worker'
+    const { bookingId, reason } = body;
 
     if (!bookingId) {
       return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
@@ -34,6 +40,15 @@ export async function POST(req: NextRequest) {
 
     if (error || !booking) {
       return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
+    }
+
+    // cancelledBy is DERIVED from the verified caller vs booking parties
+    // — never trusted from the body (fee/score logic depends on it).
+    const bookingHirerId = booking.hirer_id || booking.jobs?.hirer_id;
+    const cancelledBy: 'hirer' | 'worker' | null =
+      jwt.sub === bookingHirerId ? 'hirer' : jwt.sub === booking.worker_id ? 'worker' : null;
+    if (!cancelledBy) {
+      return NextResponse.json({ success: false, error: 'Forbidden: only a party to this booking can cancel it' }, { status: 403 });
     }
 
     const now = new Date();
@@ -145,7 +160,8 @@ export async function POST(req: NextRequest) {
           const origin = req.nextUrl.origin;
           await fetch(`${origin}/api/dispatch/reassign`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            // Forward the caller's session: reassign requires verified auth.
+            headers: { 'Content-Type': 'application/json', cookie: req.headers.get('cookie') || '' },
             body: JSON.stringify({
               bookingId,
               cancelledWorkerId: workerId,

@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, findNearbyWorkers } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
 import { rateLimits, getClientIP } from '@/lib/rateLimit';
+import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from '@/lib/api-errors';
+
+const SOS_FALLBACK =
+  'Emergency dispatch is temporarily unavailable. If this is a life-threatening emergency, call 112 now. Otherwise please try again in a moment.';
 
 // ═══════════════════════════════════════════════════════
 // POST /api/sos
@@ -35,11 +39,13 @@ export async function POST(req: NextRequest) {
       address,
       landmark,
       photos = [],
-    } = await req.json();
+    } = (await req.json().catch(() => ({}))) || {};
 
     if (!trade) {
       return NextResponse.json({ success: false, error: 'Trade is required' }, { status: 400 });
     }
+    const unavailable = dbUnavailableIfUnconfigured(SOS_FALLBACK);
+    if (unavailable) return unavailable;
 
     const lat = latitude || 11.0168;
     const lng = longitude || 76.9558;
@@ -67,7 +73,7 @@ export async function POST(req: NextRequest) {
 
     if (jobError || !job) {
       console.error('[sos] job creation failed:', jobError);
-      return NextResponse.json({ success: false, error: 'Failed to create job' }, { status: 500 });
+      return serviceUnavailable(SOS_FALLBACK);
     }
 
     // ── 2. Find nearest 10 workers ──
@@ -92,7 +98,7 @@ export async function POST(req: NextRequest) {
     const alerts = nearbyWorkers.map(w => ({
       job_id: job.id,
       worker_id: w.id,
-      status: 'sent',
+      status: 'pending',
       expires_at: new Date(Date.now() + 45 * 1000).toISOString(), // 45-second timeout
     }));
 
@@ -158,13 +164,18 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('[sos] error:', error);
-    return NextResponse.json({ success: false, error: 'SOS booking failed' }, { status: 500 });
+    // Safety path: never a bare 500 — always the fallback guidance.
+    return serviceUnavailable(SOS_FALLBACK);
   }
 }
 
 // ── GET: Check SOS job status ──
 export async function GET(req: NextRequest) {
   try {
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
     const jobId = req.nextUrl.searchParams.get('jobId');
     if (!jobId) {
       return NextResponse.json({ success: false, error: 'jobId required' }, { status: 400 });
@@ -194,8 +205,13 @@ export async function GET(req: NextRequest) {
       .select('id, worker_id, status')
       .eq('job_id', jobId);
 
+    const isHirer = jwt.sub === job.hirer_id;
+    if (!isHirer && jwt.sub !== booking?.worker_id) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
+
     const accepted = alerts?.filter(a => a.status === 'accepted').length || 0;
-    const pending = alerts?.filter(a => a.status === 'sent').length || 0;
+    const pending = alerts?.filter(a => a.status === 'pending').length || 0;
     const expired = alerts?.filter(a => a.status === 'expired').length || 0;
 
     return NextResponse.json({
@@ -206,7 +222,7 @@ export async function GET(req: NextRequest) {
         booking: booking ? {
           bookingId: booking.id,
           status: booking.status,
-          otp: booking.otp,
+          otp: isHirer ? booking.otp : undefined,
           worker: booking.worker,
           visitCharge: booking.visit_charge,
         } : null,
@@ -215,6 +231,6 @@ export async function GET(req: NextRequest) {
     });
   } catch (error) {
     console.error('[sos/status] error:', error);
-    return NextResponse.json({ success: false, error: 'Failed to check status' }, { status: 500 });
+    return dbErrorResponse(error, 'Failed to check SOS status. Please try again.');
   }
 }

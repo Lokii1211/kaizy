@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
 
     const body: QuoteRequest = await req.json();
     const { bookingId, diagnosis, complexityLevel, suggestedAmount, partsNeeded, estimatedDuration } = body;
-    const workerId = body.workerId || jwt.sub;
+    const workerId = jwt.sub; // never trust body.workerId
 
     if (!bookingId || !diagnosis || !suggestedAmount) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
     }
 
-    if (booking.worker_id !== jwt.sub && workerId !== jwt.sub) {
+    if (!booking.worker_id || booking.worker_id !== jwt.sub) {
       return NextResponse.json({ success: false, error: 'Unauthorized: Only the assigned worker can submit a quote' }, { status: 403 });
     }
 
@@ -164,7 +164,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const hirerIdOnBooking = booking.hirer_id || booking.jobs?.hirer_id;
-    if (hirerIdOnBooking && hirerIdOnBooking !== jwt.sub) {
+    if (!hirerIdOnBooking || hirerIdOnBooking !== jwt.sub) {
       return NextResponse.json({ success: false, error: 'Unauthorized: Only the booking customer can approve or reject quotes' }, { status: 403 });
     }
 

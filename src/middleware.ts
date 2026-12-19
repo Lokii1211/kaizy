@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { verifyJWT } from './lib/auth';
 
 // ═══════════════════════════════════════════════════════
-// KAIZY — SYNCHRONOUS EDGE MIDDLEWARE (Zero Role Flash)
-// 1. Synchronously decodes JWT & role cookies at the Edge
-// 2. Injects x-user-type header BEFORE any page renders
-// 3. Immediate role redirects (no client-side 300ms flash)
+// KAIZY — EDGE MIDDLEWARE (verified auth)
+// SECURITY: the kaizy_token JWT signature is VERIFIED (jose) before any
+// identity/role is trusted. Client-supplied x-user-* headers are always
+// stripped; verified identity is forwarded via request headers only.
+// The kaizy_role cookie is a UI hint and is NEVER used for authorization.
 // ═══════════════════════════════════════════════════════
 
 // Public static / informational paths
@@ -68,88 +70,89 @@ const HIRER_PATHS = [
 ];
 
 /**
- * Synchronously parses JWT payload without async crypto latency
+ * Forward the request with client identity headers stripped and, only
+ * when the JWT verified, the verified identity injected.
  */
-function parseJwtPayload(token: string): { userType?: string; sub?: string; phone?: string; exp?: number } | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const json = atob(base64);
-    return JSON.parse(json);
-  } catch {
-    return null;
+function forward(req: NextRequest, jwt: Awaited<ReturnType<typeof verifyJWT>>) {
+  const headers = new Headers(req.headers);
+  headers.delete('x-user-id');
+  headers.delete('x-user-type');
+  headers.delete('x-user-phone');
+  if (jwt) {
+    headers.set('x-user-id', jwt.sub);
+    headers.set('x-user-type', jwt.userType);
+    if (jwt.phone) headers.set('x-user-phone', jwt.phone);
   }
+  return NextResponse.next({ request: { headers } });
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // ── 1. Skip internal assets & API routes ──
+  // ── 1. Static assets: pass through (no identity headers needed) ──
   if (
     pathname.startsWith('/_next') ||
-    pathname.startsWith('/api/') ||
-    pathname.includes('.') ||
     pathname === '/favicon.ico' ||
+    pathname === '/robots.txt' ||
+    pathname === '/sitemap.xml' ||
     pathname === '/sw.js'
   ) {
     return NextResponse.next();
   }
 
-  // ── 2. Read authentication tokens & role cookies synchronously ──
+  // ── 2. Verify JWT signature + expiry. Forged/expired = unauthenticated. ──
   const token = req.cookies.get('kaizy_token')?.value;
-  const cookieRole = req.cookies.get('kaizy_role')?.value || req.cookies.get('kaizy_user_type')?.value;
+  const jwt = token ? await verifyJWT(token) : null;
+  const isAuthenticated = Boolean(jwt);
+  const userType: 'worker' | 'hirer' | null = jwt ? jwt.userType : null;
 
-  const jwtPayload = token ? parseJwtPayload(token) : null;
-  const isExpired = jwtPayload?.exp ? jwtPayload.exp * 1000 < Date.now() : false;
+  // ── 3. API routes: never redirect; strip spoofed identity headers and
+  //       forward only the verified identity. Routes still verify the
+  //       cookie themselves (defense in depth) and fail closed with 401.
+  if (pathname.startsWith('/api/')) {
+    return forward(req, jwt);
+  }
 
-  const isAuthenticated = Boolean(token && jwtPayload && !isExpired);
-  const userType: 'worker' | 'hirer' | null = isAuthenticated
-    ? ((jwtPayload?.userType as 'worker' | 'hirer') || (cookieRole as 'worker' | 'hirer') || 'hirer')
-    : (cookieRole as 'worker' | 'hirer') || null;
-
-  // ── 3. Handle /login route: skip if already authenticated ──
+  // ── 4. Handle /login route: skip if already authenticated ──
   if (pathname === '/login') {
     if (isAuthenticated && userType) {
       const dest = userType === 'worker' ? '/dashboard/worker' : '/dashboard/hirer';
       return NextResponse.redirect(new URL(dest, req.url));
     }
-    return NextResponse.next();
+    return forward(req, jwt);
   }
 
-  // ── 4. Handle root / route: instant role dispatch ──
+  // ── 5. Handle root / route: instant role dispatch ──
   if (pathname === '/') {
     if (isAuthenticated && userType === 'worker') {
       return NextResponse.redirect(new URL('/dashboard/worker', req.url));
     }
-    // Hirers and unauthenticated visitors view the discovery home map
-    const response = NextResponse.next();
-    if (userType) response.headers.set('x-user-type', userType);
-    return response;
+    return forward(req, jwt);
   }
 
-  // ── 5. Allow public informational routes ──
+  // ── 6. Allow public informational routes ──
   if (PUBLIC_INFO_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'))) {
-    const response = NextResponse.next();
-    if (userType) response.headers.set('x-user-type', userType);
-    return response;
+    return forward(req, jwt);
   }
 
-  // Allow public worker profile view (e.g. /worker/abc-123) unless it is /worker/profile
-  if (pathname.startsWith('/worker/') && pathname !== '/worker/profile') {
-    const response = NextResponse.next();
-    if (userType) response.headers.set('x-user-type', userType);
-    return response;
+  // Allow public worker profile view only: exactly /worker/<id>.
+  // Worker app pages (/worker/my-jobs, /worker/job/<id>,
+  // /worker/payment-received, /worker/review-hirer/<id>, /worker/profile)
+  // fall through to the auth guard below like every other app page.
+  const workerSegment = pathname.match(/^\/worker\/([^/]+)$/)?.[1];
+  const RESERVED_WORKER_SEGMENTS = ['profile', 'my-jobs', 'job', 'payment-received', 'review-hirer', 'active-job'];
+  if (workerSegment && !RESERVED_WORKER_SEGMENTS.includes(workerSegment)) {
+    return forward(req, jwt);
   }
 
-  // ── 6. Unauthenticated access to protected routes → redirect to /login ──
+  // ── 7. Unauthenticated access to protected routes → redirect to /login ──
   if (!isAuthenticated) {
     const loginUrl = new URL('/login', req.url);
     loginUrl.searchParams.set('redirect', pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // ── 7. Role-based route protection & redirection ──
+  // ── 8. Role-based route protection (role from verified JWT only) ──
   if (userType === 'worker') {
     if (HIRER_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'))) {
       return NextResponse.redirect(new URL('/dashboard/worker', req.url));
@@ -160,17 +163,11 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  // ── 8. Forward request with verified user headers ──
-  const response = NextResponse.next();
-  if (jwtPayload?.sub) response.headers.set('x-user-id', jwtPayload.sub);
-  if (userType) response.headers.set('x-user-type', userType);
-  if (jwtPayload?.phone) response.headers.set('x-user-phone', jwtPayload.phone);
-
-  return response;
+  return forward(req, jwt);
 }
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|mp4|webm|woff|woff2|ttf|eot|css|js)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|mp4|webm|woff|woff2|ttf|eot|css|js|json|txt|html|xml)$).*)',
   ],
 };

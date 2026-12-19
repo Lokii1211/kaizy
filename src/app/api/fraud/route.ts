@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getUserFromRequest } from "@/lib/auth";
 
 // ========== FRAUD DETECTION ENGINE (P4.4) ==========
 // Multi-signal real-time fraud detection for workers, hirers, and bookings
@@ -211,7 +212,14 @@ function calculateOverallRisk(signals: FraudSignal[]): FraudResult {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const jwt = await getUserFromRequest(request.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "JSON body required: { type, data }" }, { status: 400 });
+    }
     const { type, data } = body;
 
     let signals: FraudSignal[] = [];
@@ -238,33 +246,32 @@ export async function POST(request: NextRequest) {
       timestamp: new Date().toISOString(),
       result,
     });
-  } catch {
-    return NextResponse.json({ error: "Fraud check failed" }, { status: 500 });
+  } catch (error) {
+    console.error("[fraud check error]", error);
+    return NextResponse.json({ success: false, error: "Fraud check failed" }, { status: 500 });
   }
 }
 
-// GET — Fraud stats dashboard data
-export async function GET() {
+// GET — Fraud stats dashboard data (authenticated).
+// No fraud-events store exists yet, so return honest zeros/empty
+// instead of invented demo stats.
+export async function GET(request: NextRequest) {
+  const jwt = await getUserFromRequest(request.cookies);
+  if (!jwt?.sub) {
+    return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+  }
   return NextResponse.json({
     success: true,
     stats: {
-      total_checks_today: 847,
-      flagged_registrations: 12,
-      blocked_accounts: 3,
-      active_investigations: 7,
-      false_positive_rate: "4.2%",
-      avg_review_time: "2.1 hours",
+      total_checks_today: 0,
+      flagged_registrations: 0,
+      blocked_accounts: 0,
+      active_investigations: 0,
+      false_positive_rate: null,
+      avg_review_time: null,
     },
-    recent_flags: [
-      { id: "FRD-001", type: "registration", risk: "critical", signal: "DUPLICATE_DEVICE", time: "15 min ago", status: "investigating" },
-      { id: "FRD-002", type: "booking", risk: "high", signal: "IMPOSSIBLY_FAST", time: "1 hour ago", status: "resolved" },
-      { id: "FRD-003", type: "review", risk: "medium", signal: "SAME_IP_REVIEW", time: "3 hours ago", status: "cleared" },
-    ],
-    severity_breakdown: {
-      critical: 3,
-      high: 8,
-      medium: 15,
-      low: 821,
-    },
+    recent_flags: [],
+    severity_breakdown: { critical: 0, high: 0, medium: 0, low: 0 },
+    message: "Fraud event tracking is not available yet.",
   });
 }

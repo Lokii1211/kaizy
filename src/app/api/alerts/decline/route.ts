@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
+import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from "@/lib/api-errors";
 
 // ═══════════════════════════════════════════════════════
 // PUT /api/alerts/decline — Worker declines a job alert
@@ -16,24 +17,36 @@ export async function PUT(req: NextRequest) {
     }
 
     const jwt = await getUserFromRequest(req.cookies);
-    const workerId = req.headers.get("x-user-id") || jwt?.sub || null;
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+    const workerId = jwt.sub;
+    const unavailable = dbUnavailableIfUnconfigured();
+    if (unavailable) return unavailable;
 
     const supabase = getSupabase();
-    let query = supabase
+    const { data, error } = await supabase
       .from("job_alerts")
       .update({
         status: "declined",
         declined_reason: reason,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", alertId);
+      .eq("id", alertId)
+      .eq("worker_id", workerId)
+      .select("id");
 
-    if (workerId) query = query.eq("worker_id", workerId);
-    await query;
+    if (error) {
+      console.error("[PUT /api/alerts/decline db error]", error);
+      return serviceUnavailable("Could not decline alert. Please try again.");
+    }
+    if (!data || data.length === 0) {
+      return NextResponse.json({ success: false, error: "Alert not found" }, { status: 404 });
+    }
 
     return NextResponse.json({ success: true, alertId, status: "declined" });
   } catch (error) {
     console.error("[PUT /api/alerts/decline error]", error);
-    return NextResponse.json({ success: false, error: "Decline failed" }, { status: 500 });
+    return dbErrorResponse(error, "Decline failed. Please try again.");
   }
 }

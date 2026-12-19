@@ -1,5 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { getUserFromRequest } from "@/lib/auth";
+
+// Fetch booking + verify the caller is the expected party. Money
+// mutations fail closed: 401 unauthenticated, 403 non-party.
+async function authorizeBookingParty(
+  request: NextRequest,
+  bookingId: string,
+  party: "hirer" | "worker"
+) {
+  const jwt = await getUserFromRequest(request.cookies);
+  if (!jwt?.sub) {
+    return { error: NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 }) };
+  }
+  const { data: booking } = await supabaseAdmin
+    .from("bookings")
+    .select("*, jobs(hirer_id)")
+    .eq("id", bookingId)
+    .single();
+  if (!booking) {
+    return { error: NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 }) };
+  }
+  const hirerId = booking.hirer_id || booking.jobs?.hirer_id;
+  const expected = party === "hirer" ? hirerId : booking.worker_id;
+  if (!expected || expected !== jwt.sub) {
+    return { error: NextResponse.json({ success: false, error: "Forbidden: not your booking" }, { status: 403 }) };
+  }
+  return { booking, jwt };
+}
+
+// Server-side amount wins; body amount only if booking has none yet.
+function resolveAmount(booking: Record<string, unknown>, bodyAmount: unknown): number {
+  const server = Number(booking.total_amount) || Number(booking.total_quoted) || Number(booking.hirer_price) || 0;
+  return server > 0 ? server : Number(bodyAmount) || 0;
+}
 
 // ════════════════════════════════════════════════════════════
 // PAYMENTS API — Cash on Hand (primary) + UPI + Future Online
@@ -32,10 +66,16 @@ export async function POST(request: NextRequest) {
 
     // ═══ PAY WITH CASH ═══
     if (action === "pay_cash") {
-      const { bookingId, amount, workerPaid = true } = body;
+      const { bookingId, workerPaid = true } = body;
 
-      if (!bookingId || !amount) {
-        return NextResponse.json({ success: false, error: "bookingId and amount required" }, { status: 400 });
+      if (!bookingId) {
+        return NextResponse.json({ success: false, error: "bookingId required" }, { status: 400 });
+      }
+      const auth = await authorizeBookingParty(request, bookingId, "hirer");
+      if (auth.error) return auth.error;
+      const amount = resolveAmount(auth.booking, body.amount);
+      if (!(amount > 0)) {
+        return NextResponse.json({ success: false, error: "amount required" }, { status: 400 });
       }
 
       // Update booking payment status in database
@@ -67,10 +107,16 @@ export async function POST(request: NextRequest) {
 
     // ═══ PAY VIA UPI ═══
     if (action === "pay_upi") {
-      const { bookingId, amount, workerUpi } = body;
+      const { bookingId, workerUpi } = body;
 
-      if (!bookingId || !amount) {
-        return NextResponse.json({ success: false, error: "bookingId and amount required" }, { status: 400 });
+      if (!bookingId) {
+        return NextResponse.json({ success: false, error: "bookingId required" }, { status: 400 });
+      }
+      const auth = await authorizeBookingParty(request, bookingId, "hirer");
+      if (auth.error) return auth.error;
+      const amount = resolveAmount(auth.booking, body.amount);
+      if (!(amount > 0)) {
+        return NextResponse.json({ success: false, error: "amount required" }, { status: 400 });
       }
 
       // Generate UPI deep link
@@ -104,6 +150,8 @@ export async function POST(request: NextRequest) {
       if (!bookingId) {
         return NextResponse.json({ success: false, error: "bookingId required" }, { status: 400 });
       }
+      const auth = await authorizeBookingParty(request, bookingId, "worker");
+      if (auth.error) return auth.error;
 
       await supabaseAdmin
         .from("bookings")

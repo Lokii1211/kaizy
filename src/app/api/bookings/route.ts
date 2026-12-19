@@ -76,6 +76,8 @@ export async function GET(req: NextRequest) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const enriched = (data || []).map((b: any) => ({
       ...b,
+      // Start OTP is the hirer's secret — strip it from worker views.
+      otp: isWorker ? undefined : b.otp,
       trade: b.jobs?.trade || b.trade || '',
       description: b.jobs?.description || b.description || '',
       worker_name: b.worker_profiles?.users?.name || b.worker_name || 'Worker',

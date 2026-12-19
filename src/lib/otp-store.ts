@@ -4,8 +4,14 @@
 // Primary store: always used. DB is secondary/persistent.
 // ═══════════════════════════════════════════════════════
 
+import { createHash, timingSafeEqual } from 'crypto';
+
+function hash(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
 interface OtpEntry {
-  otp: string;
+  otpHash: string;
   phone: string;
   expiresAt: number;  // epoch ms
   attempts: number;
@@ -27,7 +33,7 @@ if (typeof setInterval !== 'undefined') {
 
 export function saveOtp(phone: string, otp: string, ttlMs = 10 * 60 * 1000) {
   store.set(phone, {
-    otp,
+    otpHash: hash(otp),
     phone,
     expiresAt: Date.now() + ttlMs,
     attempts: 0,
@@ -41,7 +47,9 @@ export function verifyOtp(phone: string, otp: string): 'ok' | 'not_found' | 'exp
   if (entry.used) return 'used';
   if (Date.now() > entry.expiresAt) { store.delete(phone); return 'expired'; }
   if (entry.attempts >= 5) { entry.used = true; return 'too_many'; }
-  if (entry.otp !== otp) { entry.attempts++; return 'wrong'; }
+  const a = Buffer.from(entry.otpHash);
+  const b = Buffer.from(hash(otp));
+  if (a.length !== b.length || !timingSafeEqual(a, b)) { entry.attempts++; return 'wrong'; }
   entry.used = true;
   return 'ok';
 }

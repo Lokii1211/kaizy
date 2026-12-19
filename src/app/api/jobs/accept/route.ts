@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { generateNumericOtp } from '@/lib/otp';
 import { createNotification } from '@/lib/push-server';
 
 // ═══════════════════════════════════════
@@ -105,7 +106,7 @@ export async function POST(req: NextRequest) {
       } else {
         // Get hirer_id from jobs table
         const { data: jobRow } = await supabase.from('jobs').select('hirer_id').eq('id', jobId).single();
-        const otp = data.otp || String(Math.floor(1000 + Math.random() * 9000));
+        const otp = data.otp || generateNumericOtp(4);
         const { data: newBooking } = await supabase
           .from('bookings')
           .insert({
@@ -153,7 +154,6 @@ export async function POST(req: NextRequest) {
       data: {
         bookingId,
         jobId,
-        otp: booking?.otp || data.otp,
         message: 'Job accepted! Navigate to the customer.',
       },
     });

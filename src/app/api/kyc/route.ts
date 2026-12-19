@@ -104,7 +104,10 @@ export async function POST(request: NextRequest) {
     // ========== WEEKLY LIVENESS RECORD ==========
     if (action === "weekly_liveness" || body.type === "weekly_liveness") {
       const jwtUser = await getUserFromRequest(request.cookies);
-      const targetWorkerId = jwtUser?.sub || body.workerId;
+      if (!jwtUser?.sub) {
+        return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+      }
+      const targetWorkerId = jwtUser.sub;
 
       if (targetWorkerId) {
         await supabaseAdmin.from('worker_profiles').update({

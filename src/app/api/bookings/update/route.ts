@@ -43,6 +43,21 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Unauthorized: You are not assigned to this booking' }, { status: 403 });
     }
 
+    // Role split: worker drives lifecycle; only the hirer can mark paid
+    // (a worker marking their own job paid / setting the amount is fraud).
+    const isWorker = jwt.sub === existingBooking.worker_id;
+    const isHirer = jwt.sub === existingBooking.hirer_id || jwt.sub === existingBooking.jobs?.hirer_id;
+    const workerStatuses = ['accepted', 'en_route', 'arrived', 'in_progress', 'completed'];
+    if (workerStatuses.includes(status) && !isWorker) {
+      return NextResponse.json({ success: false, error: 'Forbidden: only the assigned worker can set this status' }, { status: 403 });
+    }
+    if (status === 'paid' && !isHirer) {
+      return NextResponse.json({ success: false, error: 'Forbidden: only the booking customer can mark payment' }, { status: 403 });
+    }
+    if (!workerStatuses.includes(status) && status !== 'paid' && status !== 'cancelled') {
+      return NextResponse.json({ success: false, error: 'Invalid status' }, { status: 400 });
+    }
+
     const updates: Record<string, unknown> = { status };
     const now = new Date().toISOString();
 
@@ -64,7 +79,7 @@ export async function PATCH(req: NextRequest) {
         updates.payment_status = 'paid';
         updates.payment_method = paymentMethod || 'cash';
         updates.paid_at = now;
-        if (paymentAmount) updates.total_amount = paymentAmount;
+        // Never overwrite the agreed total from the request body.
         break;
       case 'cancelled':
         updates.cancelled_at = now;
@@ -95,8 +110,8 @@ export async function PATCH(req: NextRequest) {
     // Send notifications based on status
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const b = booking as any;
-    const hirerIdResolved = hirerId || b?.jobs?.hirer_id || b?.hirer_id;
-    const workerIdResolved = workerId || b?.worker_id;
+    const hirerIdResolved = b?.jobs?.hirer_id || b?.hirer_id;
+    const workerIdResolved = b?.worker_id;
 
     if (status === 'en_route' && hirerIdResolved) {
       await createNotification(hirerIdResolved, 'WORKER_EN_ROUTE', '🚗 Worker is on the way!', 'Track them live on the map.', { bookingId });
@@ -108,7 +123,7 @@ export async function PATCH(req: NextRequest) {
       await createNotification(hirerIdResolved, 'JOB_COMPLETED', '✅ Job completed!', 'Please confirm and release payment.', { bookingId });
     }
     if (status === 'paid' && workerIdResolved) {
-      const amount = paymentAmount || b?.total_amount || 0;
+      const amount = b?.total_amount || 0;
       await createNotification(workerIdResolved, 'PAYMENT_RECEIVED', `💰 ₹${amount} received!`, 'Payment confirmed for your job.', { bookingId, amount });
 
       // Update worker stats (total_jobs + total_earnings)

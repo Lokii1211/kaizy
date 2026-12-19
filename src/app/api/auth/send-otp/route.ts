@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sendOTP, normalizePhone } from '@/lib/otp';
 import { rateLimits, getClientIP } from '@/lib/rateLimit';
+import { isDbConfigured, serviceUnavailable } from '@/lib/api-errors';
 
 // ═══════════════════════════════════════════════════════
 // POST /api/auth/send-otp
@@ -36,6 +37,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Per-phone limit too: IP rotation must not enable OTP bombing.
+    const phoneRl = rateLimits.otp(cleanPhone);
+    if (!phoneRl.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Too many OTP requests. Please wait a moment.' },
+        { status: 429 }
+      );
+    }
+
+    if (!isDbConfigured()) {
+      return serviceUnavailable('Login is temporarily unavailable. Please try again shortly.');
+    }
     const result = await sendOTP(cleanPhone);
 
     if (!result.success) {
@@ -45,8 +58,13 @@ export async function POST(req: NextRequest) {
           { status: 429 }
         );
       }
+      // Unconfigured DB / hash secret / no delivery channel = 503 with a
+      // readable reason, never a bare 500 or a leaked internal code.
+      if (result.error === 'otp_unavailable' || result.error === 'otp_delivery_unavailable') {
+        return serviceUnavailable('OTP service is temporarily unavailable. Please try again shortly.');
+      }
       return NextResponse.json(
-        { success: false, error: result.error || 'Failed to send OTP. Please try again.' },
+        { success: false, error: 'Failed to send OTP. Please try again.' },
         { status: 500 }
       );
     }
@@ -59,8 +77,11 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('[POST /api/auth/send-otp error]', error);
+    if (!isDbConfigured() || (error instanceof Error && error.message.includes('Database not configured'))) {
+      return serviceUnavailable('Login is temporarily unavailable. Please try again shortly.');
+    }
     return NextResponse.json(
-      { success: false, error: 'Internal server error while sending OTP' },
+      { success: false, error: 'Failed to send OTP. Please try again.' },
       { status: 500 }
     );
   }

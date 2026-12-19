@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from '@/lib/supabase';
+import { getUserFromRequest } from '@/lib/auth';
 
 // ============================================================
 // Jobs API — Fetches real jobs from Supabase
@@ -7,6 +8,10 @@ import { supabaseAdmin } from '@/lib/supabase';
 // ============================================================
 
 export async function GET(request: NextRequest) {
+  const jwt = await getUserFromRequest(request.cookies);
+  if (!jwt?.sub) {
+    return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+  }
   const { searchParams } = new URL(request.url);
   const skill = searchParams.get("skill");
   const city = searchParams.get("city");
@@ -55,15 +60,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Read hirer ID from cookie
-    let hirerId = 'anonymous';
-    try {
-      const token = request.cookies.get('kaizy_token')?.value;
-      if (token) {
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        hirerId = payload.userId || 'anonymous';
-      }
-    } catch {}
+    const jwt = await getUserFromRequest(request.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+    const hirerId = jwt.sub;
 
     const { data: job, error } = await supabaseAdmin
       .from('jobs')
@@ -84,16 +85,10 @@ export async function POST(request: NextRequest) {
 
     if (error) {
       console.error('[jobs POST error]', error);
-      // Return success anyway with a generated ID so the flow continues
-      return NextResponse.json({
-        success: true,
-        data: {
-          id: `JOB-${Date.now()}`,
-          bookingId: `BKG-${Date.now()}`,
-          status: 'open',
-        },
-        message: "Job posted successfully.",
-      }, { status: 201 });
+      return NextResponse.json(
+        { success: false, error: 'Failed to post job' },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
+import { dbUnavailableIfUnconfigured, dbErrorResponse } from "@/lib/api-errors";
 
 // ═══════════════════════════════════════════════════════
 // GET /api/bookings/[id] — Fetch single booking detail
@@ -15,7 +16,12 @@ export async function GET(
     const { id } = await params;
 
     const jwt = await getUserFromRequest(req.cookies);
-    const requestingUserId = req.headers.get("x-user-id") || jwt?.sub || null;
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+    const requestingUserId = jwt.sub;
+    const unavailable = dbUnavailableIfUnconfigured("Booking details are temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
 
     const { data: booking, error } = await supabaseAdmin
       .from("bookings")
@@ -44,11 +50,9 @@ export async function GET(
         return NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 });
       }
 
-      // Authorization check
-      if (requestingUserId && simple.hirer_id && simple.worker_id) {
-        if (requestingUserId !== simple.hirer_id && requestingUserId !== simple.worker_id) {
-          return NextResponse.json({ success: false, error: "Forbidden: Access denied to this booking" }, { status: 403 });
-        }
+      // Authorization check — fail closed: caller must be a party.
+      if (requestingUserId !== simple.hirer_id && requestingUserId !== simple.worker_id) {
+        return NextResponse.json({ success: false, error: "Forbidden: Access denied to this booking" }, { status: 403 });
       }
 
       return NextResponse.json({
@@ -62,7 +66,8 @@ export async function GET(
           worker_payout: simple.worker_payout || 0,
           platform_fee: simple.platform_fee || 0,
           payment_status: simple.payment_status || "pending",
-          otp: simple.otp || "",
+          // Start OTP is the hirer's secret — never expose it to the worker.
+          otp: requestingUserId === simple.hirer_id ? simple.otp || "" : "",
           trade: simple.trade || "",
           description: simple.description || "",
           worker_name: "Worker",
@@ -80,11 +85,9 @@ export async function GET(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const b = booking as any;
 
-    // Authorization check
-    if (requestingUserId && b.hirer_id && b.worker_id) {
-      if (requestingUserId !== b.hirer_id && requestingUserId !== b.worker_id) {
-        return NextResponse.json({ success: false, error: "Forbidden: Access denied to this booking" }, { status: 403 });
-      }
+    // Authorization check — fail closed: caller must be a party.
+    if (requestingUserId !== b.hirer_id && requestingUserId !== b.worker_id) {
+      return NextResponse.json({ success: false, error: "Forbidden: Access denied to this booking" }, { status: 403 });
     }
 
     const workerProfile = b.worker_profiles;
@@ -114,7 +117,7 @@ export async function GET(
         worker_payout: b.worker_payout || 0,
         platform_fee: b.platform_fee || 0,
         payment_status: b.payment_status || "pending",
-        otp: b.otp || "",
+        otp: requestingUserId === b.hirer_id ? b.otp || "" : "",
         trade: job?.trade || "",
         description: job?.description || "",
         worker_name: workerProfile?.users?.name || "Worker",
@@ -129,6 +132,6 @@ export async function GET(
     });
   } catch (error) {
     console.error("[booking detail error]", error);
-    return NextResponse.json({ success: false, error: "Failed to fetch booking" }, { status: 500 });
+    return dbErrorResponse(error, "Failed to fetch booking");
   }
 }

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, findNearbyWorkers, calculateJobPricing } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
+import { getUserFromRequest } from '@/lib/auth';
+import { dbUnavailableIfUnconfigured, serviceUnavailable } from '@/lib/api-errors';
+
+const SOS_FALLBACK =
+  'Emergency dispatch is temporarily unavailable. If this is a life-threatening emergency, call 112 now. Otherwise please try again in a moment.';
 
 // ═══════════════════════════════════════
 // POST /api/emergency/trigger
@@ -19,11 +24,21 @@ const PROBLEM_TO_TRADE: Record<string, string> = {
 
 export async function POST(req: NextRequest) {
   try {
-    const { lat, lng, problemType, userId, description } = await req.json();
-
-    if (!lat || !lng) {
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
       return NextResponse.json({ success: false, error: 'Location required for emergency' }, { status: 400 });
     }
+    const { lat, lng, problemType, description } = body;
+
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng)) || lat == null || lng == null) {
+      return NextResponse.json({ success: false, error: 'Location required for emergency' }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured(SOS_FALLBACK);
+    if (unavailable) return unavailable;
 
     const trade = PROBLEM_TO_TRADE[problemType] || 'mechanic';
 
@@ -34,7 +49,7 @@ export async function POST(req: NextRequest) {
     const { data: job, error } = await supabaseAdmin
       .from('jobs')
       .insert({
-        hirer_id: userId || null,
+        hirer_id: jwt.sub,
         trade,
         problem_type: problemType || 'general',
         description: description || 'EMERGENCY request',
@@ -49,7 +64,7 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (error || !job) {
-      return NextResponse.json({ success: false, error: 'Failed to create emergency job' }, { status: 500 });
+      return serviceUnavailable(SOS_FALLBACK);
     }
 
     // Find workers in 15km radius (3x normal)
@@ -63,7 +78,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           success: false,
           data: { jobId: job.id, status: 'no_workers' },
-          message: 'No workers available. Please call local emergency services.',
+          message: 'No workers available right now. If this is a life-threatening emergency, call 112 now.',
         });
       }
     }
@@ -74,6 +89,7 @@ export async function POST(req: NextRequest) {
       job_id: job.id,
       worker_id: w.id,
       dispatch_round: 1,
+      status: 'pending',
       estimated_earnings: pricing.workerCharge,
       distance_km: w.distance,
       expires_at: expiresAt,
@@ -105,6 +121,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('[emergency/trigger error]', error);
-    return NextResponse.json({ success: false, error: 'Emergency dispatch failed' }, { status: 500 });
+    // Safety path: never a bare 500 — always the fallback guidance.
+    return serviceUnavailable(SOS_FALLBACK);
   }
 }

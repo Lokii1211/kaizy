@@ -70,12 +70,34 @@ export async function GET(req: NextRequest) {
 // POST — Record a new commission (called when booking is completed/paid)
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { workerId, bookingId, jobAmount } = body;
-
-    if (!workerId || !bookingId) {
-      return NextResponse.json({ success: false, error: 'workerId and bookingId required' }, { status: 400 });
+    const userPayload = await getUserFromRequest(req.cookies);
+    if (!userPayload?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
+
+    const body = await req.json();
+    const { bookingId, jobAmount } = body;
+
+    if (!bookingId) {
+      return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
+    }
+
+    // Commission is charged to the booking's actual worker; caller must
+    // be a party to that booking. Body workerId is never trusted.
+    const { data: booking } = await supabaseAdmin
+      .from('bookings')
+      .select('worker_id, hirer_id, jobs(hirer_id)')
+      .eq('id', bookingId)
+      .single();
+    if (!booking?.worker_id) {
+      return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const bookingHirerId = booking.hirer_id || (booking as any).jobs?.hirer_id;
+    if (userPayload.sub !== booking.worker_id && userPayload.sub !== bookingHirerId) {
+      return NextResponse.json({ success: false, error: 'Forbidden: not your booking' }, { status: 403 });
+    }
+    const workerId = booking.worker_id;
 
     // Check if commission already recorded for this booking
     const { data: existing } = await supabaseAdmin

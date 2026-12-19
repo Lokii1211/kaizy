@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { generateNumericOtp } from '@/lib/otp';
 
 // ═══════════════════════════════════════════════════════
 // POST /api/sos/accept
@@ -48,7 +49,6 @@ export async function POST(req: NextRequest) {
         data: {
           bookingId: data.booking_id,
           jobId: data.job_id,
-          otp: data.otp,
           message: 'Job accepted! Navigate to the hirer location.',
         },
       });
@@ -87,7 +87,7 @@ async function manualAccept(workerId: string, jobId: string) {
   }
 
   // Generate 4-digit OTP
-  const otp = String(Math.floor(1000 + Math.random() * 9000));
+  const otp = generateNumericOtp(4);
 
   // Create booking
   const { data: booking, error } = await supabaseAdmin
@@ -116,7 +116,7 @@ async function manualAccept(workerId: string, jobId: string) {
     .from('job_alerts')
     .update({ status: 'expired' })
     .eq('job_id', jobId)
-    .eq('status', 'sent');
+    .eq('status', 'pending');
 
   // Notify hirer
   await supabaseAdmin.from('notifications').insert({

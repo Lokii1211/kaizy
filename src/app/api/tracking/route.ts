@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { generateNumericOtp } from '@/lib/otp';
 
 // ═══════════════════════════════════════════════════════
 // Kaizy — GPS TRACKING API (Supabase-persisted)
@@ -48,13 +49,16 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
       }
 
-      // Worker must be authenticated — use their actual ID
-      const workerId = user.userType === 'worker' ? user.sub : body.workerId;
+      // Only the authenticated worker can start their tracking session.
+      if (user.userType !== 'worker') {
+        return NextResponse.json({ success: false, error: 'Forbidden: workers only' }, { status: 403 });
+      }
+      const workerId = user.sub;
 
       const dist = haversine(workerLat, workerLng, destLat, destLng);
       const eta = Math.round(dist * 6 + 3);
       const heading = calculateHeading(workerLat, workerLng, destLat, destLng);
-      const otp = String(Math.floor(1000 + Math.random() * 9000));
+      const otp = generateNumericOtp(4);
 
       const { data, error } = await supabase
         .from('tracking_sessions')

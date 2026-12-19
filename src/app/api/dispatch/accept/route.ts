@@ -20,12 +20,9 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabase();
 
-    // Get current worker userId
-    let workerId = req.headers.get("x-user-id") || body.workerId;
-    if (!workerId) {
-      const jwt = await getUserFromRequest(req.cookies);
-      if (jwt?.sub) workerId = jwt.sub;
-    }
+    // Worker identity ONLY from the verified JWT — never header/body.
+    const jwt = await getUserFromRequest(req.cookies);
+    const workerId = jwt?.sub;
 
     if (!workerId) {
       return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
@@ -97,7 +94,7 @@ export async function POST(req: NextRequest) {
       success: true,
       bookingId,
       jobId,
-      otp: rpcData.otp || booking?.otp || "4821",
+      // Start OTP belongs to the hirer; the worker must ask for it.
     });
   } catch (error) {
     console.error("[dispatch/accept error]", error);

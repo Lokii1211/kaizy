@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
 import { rateLimits, getClientIP } from '@/lib/rateLimit';
+import { getUserFromRequest } from '@/lib/auth';
 
 // ═══════════════════════════════════════
 // POST /api/bookings/parts
@@ -19,14 +20,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Too many requests' }, { status: 429 });
     }
 
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+    const workerId = jwt.sub;
+
     const body = await req.json();
-    const { bookingId, workerId, parts } = body;
+    const { bookingId, parts } = body;
     // parts: [{ name: "Copper wire 3m", cost: 180 }, { name: "MCB 32A", cost: 220 }]
 
-    if (!bookingId || !workerId || !parts || !Array.isArray(parts) || parts.length === 0) {
+    if (!bookingId || !parts || !Array.isArray(parts) || parts.length === 0) {
       return NextResponse.json({
         success: false,
-        error: 'bookingId, workerId, and parts[] required',
+        error: 'bookingId and parts[] required',
       }, { status: 400 });
     }
 
@@ -49,6 +56,10 @@ export async function POST(req: NextRequest) {
 
     if (error || !booking) {
       return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
+    }
+
+    if (booking.worker_id !== workerId) {
+      return NextResponse.json({ success: false, error: 'Forbidden: only the assigned worker can request parts' }, { status: 403 });
     }
 
     // Only allow parts request during in_progress
@@ -107,6 +118,11 @@ export async function POST(req: NextRequest) {
 // PATCH — Hirer approves/rejects parts addon
 export async function PATCH(req: NextRequest) {
   try {
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+
     const body = await req.json();
     const { bookingId, action } = body; // action: 'approve' | 'reject'
 
@@ -116,12 +132,17 @@ export async function PATCH(req: NextRequest) {
 
     const { data: booking, error } = await supabaseAdmin
       .from('bookings')
-      .select('*')
+      .select('*, jobs(hirer_id)')
       .eq('id', bookingId)
       .single();
 
     if (error || !booking) {
       return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
+    }
+
+    const partsHirerId = booking.hirer_id || booking.jobs?.hirer_id;
+    if (!partsHirerId || partsHirerId !== jwt.sub) {
+      return NextResponse.json({ success: false, error: 'Forbidden: only the booking customer can approve or reject parts' }, { status: 403 });
     }
 
     if (action === 'approve') {

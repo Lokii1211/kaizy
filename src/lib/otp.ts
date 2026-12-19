@@ -1,4 +1,42 @@
 import { getSupabase } from '@/lib/supabase';
+import { createHmac, randomInt, timingSafeEqual } from 'crypto';
+
+// SECURITY: OTPs are generated with a CSPRNG and stored only as an
+// HMAC hash — a DB leak must not reveal live codes. The pepper comes
+// from OTP_HASH_SECRET (falls back to JWT_SECRET); in production with
+// neither configured, OTP issue/verify fails closed.
+const OTP_PEPPER =
+  process.env.OTP_HASH_SECRET ||
+  process.env.JWT_SECRET ||
+  (process.env.NODE_ENV === 'production' ? '' : 'kaizy-dev-otp-pepper');
+
+/** Cryptographically secure numeric OTP (login + booking start codes). */
+export function generateNumericOtp(digits = 6): string {
+  const min = 10 ** (digits - 1);
+  return String(randomInt(min, 10 ** digits));
+}
+
+function hashOtp(phone: string, otp: string): string {
+  return createHmac('sha256', OTP_PEPPER).update(`${phone}:${otp}`).digest('hex');
+}
+
+// Per-phone send timestamps (per instance). The DB row is upserted on
+// phone, so counting rows can never enforce an hourly cap — this
+// sliding window is the actual limiter.
+// NOTE: otp_codes.otp must be widened to VARCHAR(64) (SQL migration,
+// other worker) to hold the HMAC hash — until then send fails closed.
+const sendLog = new Map<string, number[]>();
+function otpSendRateLimited(phone: string): boolean {
+  const now = Date.now();
+  const recent = (sendLog.get(phone) || []).filter((t) => now - t < 3600000);
+  sendLog.set(phone, recent);
+  return recent.length >= 3;
+}
+function recordOtpSend(phone: string) {
+  const arr = sendLog.get(phone) || [];
+  arr.push(Date.now());
+  sendLog.set(phone, arr);
+}
 
 // ═══════════════════════════════════════════════════════
 // KAIZY — REAL WHATSAPP & PHONE OTP SERVICE (AiSensy + Fallbacks)
@@ -100,29 +138,26 @@ export async function sendOTP(rawPhone: string): Promise<SendOTPResult> {
     return { success: false, error: 'invalid_phone' };
   }
 
-  const supabase = getSupabase();
-  const oneHourAgo = new Date(Date.now() - 3600000).toISOString();
+  if (!OTP_PEPPER) {
+    console.error('[sendOTP] OTP_HASH_SECRET/JWT_SECRET not configured — failing closed');
+    return { success: false, error: 'otp_unavailable' };
+  }
 
-  // Rate limit: max 3 per hour
-  const { count } = await supabase
-    .from('otp_codes')
-    .select('*', { count: 'exact', head: true })
-    .eq('phone', phone)
-    .gte('created_at', oneHourAgo);
-
-  if ((count || 0) >= 3) {
+  // Rate limit: max 3 sends per hour per phone (sliding window)
+  if (otpSendRateLimited(phone)) {
     return { success: false, error: 'rate_limited' };
   }
 
-  // Generate 6-digit OTP
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  const supabase = getSupabase();
+
+  // Generate 6-digit OTP (CSPRNG); store only its HMAC hash
+  const otp = generateNumericOtp(6);
   const expiresAt = new Date(Date.now() + 600000).toISOString(); // 10 minutes
 
-  // Upsert to otp_codes table
   const { error: dbError } = await supabase.from('otp_codes').upsert(
     {
       phone,
-      otp,
+      otp: hashOtp(phone, otp),
       expires_at: expiresAt,
       attempts: 0,
       created_at: new Date().toISOString(),
@@ -131,8 +166,11 @@ export async function sendOTP(rawPhone: string): Promise<SendOTPResult> {
   );
 
   if (dbError) {
+    // Fail closed: never claim an OTP was sent if it was not stored.
     console.error('[sendOTP DB Error]', dbError.message);
+    return { success: false, error: 'otp_unavailable' };
   }
+  recordOtpSend(phone);
 
   let deliveryChannel: 'whatsapp' | 'sms' | 'dev' = 'whatsapp';
   let sent = false;
@@ -203,12 +241,20 @@ export async function sendOTP(rawPhone: string): Promise<SendOTPResult> {
     if (smsSent) {
       deliveryChannel = 'sms';
       sent = true;
-    } else {
-      // In local dev without keys, log OTP to console for seamless testing
+    } else if (process.env.NODE_ENV !== 'production') {
+      // Local dev only: no delivery keys configured. NEVER log an OTP
+      // in production, and never return it in an API response.
       console.log(`\n========================================\n[KAIZY AUTH] OTP for +91${phone}: ${otp}\n========================================\n`);
       deliveryChannel = 'dev';
       sent = true;
     }
+  }
+
+  if (!sent) {
+    // Production with no working delivery channel: fail closed instead
+    // of pretending the code was delivered (or leaking it to logs).
+    await supabase.from('otp_codes').delete().eq('phone', phone);
+    return { success: false, error: 'otp_delivery_unavailable' };
   }
 
   return { success: true, expiresIn: 600, channel: deliveryChannel };
@@ -245,7 +291,13 @@ export async function verifyOTP(rawPhone: string, inputOtp: string): Promise<Ver
     return { valid: false, reason: 'blocked' };
   }
 
-  if (data.otp !== inputOtp) {
+  // Constant-time compare against the stored HMAC hash. Legacy
+  // plaintext rows simply won't match (10-min expiry; user re-requests).
+  const expected = Buffer.from(String(data.otp || ''), 'utf8');
+  const actual = Buffer.from(OTP_PEPPER ? hashOtp(phone, inputOtp) : '', 'utf8');
+  const matches =
+    expected.length === actual.length && timingSafeEqual(expected, actual);
+  if (!matches) {
     const newAttempts = (data.attempts || 0) + 1;
     await supabase
       .from('otp_codes')

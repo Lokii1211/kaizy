@@ -9,7 +9,7 @@ import { getUserFromRequest } from "@/lib/auth";
 export async function POST(req: NextRequest) {
   try {
     const jwt = await getUserFromRequest(req.cookies);
-    const userId = req.headers.get("x-user-id") || jwt?.sub || null;
+    const userId = jwt?.sub || null;
 
     const body = await req.json().catch(() => ({}));
     const { category = "General", description = "", screenshotUrl = null } = body;

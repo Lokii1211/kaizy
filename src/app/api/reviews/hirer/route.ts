@@ -19,7 +19,10 @@ export async function POST(req: NextRequest) {
     }
 
     const jwt = await getUserFromRequest(req.cookies);
-    const callerId = req.headers.get("x-user-id") || jwt?.sub || null;
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+    const callerId = jwt.sub;
 
     // Fetch booking to find hirer_id
     const { data: booking, error: bkErr } = await supabase
@@ -34,10 +37,14 @@ export async function POST(req: NextRequest) {
 
     const hirerId = booking.hirer_id || booking.jobs?.hirer_id;
 
+    if (callerId !== booking.worker_id) {
+      return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can review the customer" }, { status: 403 });
+    }
+
     // Insert into hirer_reviews table
     const { error: insertErr } = await supabase.from("hirer_reviews").insert({
       booking_id: bookingId,
-      reviewer_id: callerId || booking.worker_id,
+      reviewer_id: callerId,
       hirer_id: hirerId,
       rating: Math.max(1, Math.min(3, rating)),
       tags,

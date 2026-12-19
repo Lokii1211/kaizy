@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { dbUnavailableIfUnconfigured, dbErrorResponse } from '@/lib/api-errors';
 
 // ═══════════════════════════════════════
 // GET /api/bookings/status?id=<bookingId|latest>
@@ -9,11 +10,19 @@ import { getUserFromRequest } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
-    const supabaseAdmin = getSupabase();
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     const jobId = searchParams.get('jobId');
     const jwtPayload = await getUserFromRequest(req.cookies);
+    if (!jwtPayload?.sub) {
+      return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+    }
+    if (!id && !jobId) {
+      return NextResponse.json({ success: false, error: 'id or jobId required' }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured('Booking status is temporarily unavailable. Please try again shortly.');
+    if (unavailable) return unavailable;
+    const supabaseAdmin = getSupabase();
 
     // Lookup by job_id (used by BookingStore polling)
     if (jobId) {
@@ -27,12 +36,28 @@ export async function GET(req: NextRequest) {
         .single();
 
       if (data) {
-        const isHirer = !!jwtPayload?.sub && jwtPayload.sub === data.hirer_id;
+        const isHirer = jwtPayload.sub === data.hirer_id;
+        if (!isHirer && jwtPayload.sub !== data.worker_id) {
+          return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+        }
         const responseData = { ...data, otp: isHirer ? data.otp : undefined };
         return NextResponse.json({ success: true, data: responseData });
       }
 
-      return NextResponse.json({ success: true, data: { status: 'searching' } });
+      // No booking yet — 'searching' is only honest if the job exists
+      // and belongs to the caller; otherwise 404/403, never a fake status.
+      const { data: job } = await supabaseAdmin
+        .from('jobs')
+        .select('id, hirer_id, status')
+        .eq('id', jobId)
+        .maybeSingle();
+      if (!job) {
+        return NextResponse.json({ success: false, error: 'Job not found' }, { status: 404 });
+      }
+      if (job.hirer_id !== jwtPayload.sub) {
+        return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+      }
+      return NextResponse.json({ success: true, data: { status: job.status || 'searching', job_id: job.id } });
     }
 
     // Specific booking by booking ID
@@ -50,7 +75,10 @@ export async function GET(req: NextRequest) {
       if (data) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const raw = data as any;
-        const isHirer = !!jwtPayload?.sub && jwtPayload.sub === raw.hirer_id;
+        const isHirer = jwtPayload.sub === raw.hirer_id;
+        if (!isHirer && jwtPayload.sub !== raw.worker_id) {
+          return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+        }
         const enriched = {
           ...raw,
           otp: isHirer ? raw.otp : undefined,
@@ -59,7 +87,7 @@ export async function GET(req: NextRequest) {
         };
         return NextResponse.json({ success: true, data: enriched });
       }
-      return NextResponse.json({ success: true, data: { status: 'pending' } });
+      return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
     }
 
     // Latest booking for the authenticated user
@@ -83,9 +111,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: true, data: responseData });
     }
 
-    return NextResponse.json({ success: true, data: { status: 'pending' } });
-  } catch {
-    return NextResponse.json({ success: true, data: { status: 'pending' } });
+    return NextResponse.json({ success: false, error: 'No bookings found' }, { status: 404 });
+  } catch (error) {
+    console.error('[booking status GET]', error);
+    return dbErrorResponse(error, 'Failed to fetch booking status');
   }
 }
 
@@ -98,7 +127,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ success: false, error: 'JSON body required' }, { status: 400 });
+    }
     const { job_id, booking_id, status } = body;
 
     const validStatuses = ["accepted", "en_route", "arrived", "in_progress", "completed", "cancelled"];
@@ -109,6 +141,34 @@ export async function POST(req: NextRequest) {
     const id = booking_id || job_id;
     if (!id) {
       return NextResponse.json({ success: false, error: "Job ID or Booking ID required" }, { status: 400 });
+    }
+
+    if (!/^[0-9a-fA-F-]{36}$/.test(String(id))) {
+      return NextResponse.json({ success: false, error: "Invalid booking id" }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured('Status updates are temporarily unavailable. Please try again shortly.');
+    if (unavailable) return unavailable;
+
+    // Caller must be a party; lifecycle statuses are worker-only,
+    // cancellation is either party. Fail closed.
+    const { data: partyBooking } = await supabaseAdmin
+      .from("bookings")
+      .select("id, worker_id, hirer_id, jobs(hirer_id)")
+      .or(`id.eq.${id},job_id.eq.${id}`)
+      .limit(1)
+      .maybeSingle();
+    if (!partyBooking) {
+      return NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 });
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const partyHirerId = partyBooking.hirer_id || (partyBooking as any).jobs?.hirer_id;
+    const isPartyWorker = jwt.sub === partyBooking.worker_id;
+    const isPartyHirer = jwt.sub === partyHirerId;
+    if (!isPartyWorker && !isPartyHirer) {
+      return NextResponse.json({ success: false, error: "Forbidden: not your booking" }, { status: 403 });
+    }
+    if (status !== "cancelled" && !isPartyWorker) {
+      return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can set this status" }, { status: 403 });
     }
 
     const updateData: Record<string, unknown> = {
@@ -207,6 +267,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, status, message: `Status → ${status}` });
   } catch (error) {
     console.error("[booking status POST]", error);
-    return NextResponse.json({ success: false, error: "Server error" }, { status: 500 });
+    return dbErrorResponse(error, 'Status update failed. Please try again.');
   }
 }

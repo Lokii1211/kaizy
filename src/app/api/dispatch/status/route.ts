@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
 import { sendPushNotification } from "@/lib/push-server";
+import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from "@/lib/api-errors";
 
 // ═══════════════════════════════════════════════════════
 // PUT /api/dispatch/status
@@ -20,6 +21,18 @@ export async function PUT(req: NextRequest) {
       );
     }
 
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+    const workerStatuses = ["en_route", "arrived", "working", "in_progress", "completed"];
+    const hirerStatuses = ["confirmed", "cancelled"];
+    if (!workerStatuses.includes(status) && !hirerStatuses.includes(status)) {
+      return NextResponse.json({ success: false, error: "Invalid status" }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured("Status updates are temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
+
     const supabase = getSupabase();
 
     // Fetch booking with hirer and worker info
@@ -33,19 +46,18 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 });
     }
 
-    const jwt = await getUserFromRequest(req.cookies);
-    const callerId = req.headers.get("x-user-id") || jwt?.sub;
+    const callerId = jwt.sub;
     const isWorker = callerId === booking.worker_id;
     const isHirer = callerId === booking.hirer_id || callerId === booking.jobs?.hirer_id;
 
-    // Validate role transitions
-    const workerStatuses = ["en_route", "arrived", "working", "in_progress", "completed"];
-    const hirerStatuses = ["confirmed", "cancelled"];
-
-    if (workerStatuses.includes(status) && !isWorker && callerId) {
-      // In development or if callerId not passed, proceed, otherwise verify
+    // Validate role transitions — fail closed. ('confirmed' releases
+    // payment, so hirer-only enforcement here is a money guard.)
+    if (workerStatuses.includes(status) && !isWorker) {
+      return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can set this status" }, { status: 403 });
     }
-
+    if (hirerStatuses.includes(status) && !isHirer) {
+      return NextResponse.json({ success: false, error: "Forbidden: only the booking customer can set this status" }, { status: 403 });
+    }
     const updatePayload: Record<string, unknown> = {
       status,
       updated_at: new Date().toISOString(),
@@ -73,7 +85,7 @@ export async function PUT(req: NextRequest) {
         sendPushNotification(
           hirerUserId,
           `📍 ${workerName} has arrived!`,
-          `${workerName} is at your location. Please share your 4-digit start OTP (${booking.otp || "****"}).`,
+          `${workerName} is at your location. Please share your 4-digit start OTP shown in the app.`,
           `/hirer/tracking/${bookingId}`
         ).catch(() => {});
       }
@@ -114,7 +126,7 @@ export async function PUT(req: NextRequest) {
 
     if (updateErr) {
       console.error("[dispatch/status update error]", updateErr);
-      return NextResponse.json({ success: false, error: "Failed to update status" }, { status: 500 });
+      return serviceUnavailable("Failed to update status. Please try again.");
     }
 
     return NextResponse.json({
@@ -125,6 +137,6 @@ export async function PUT(req: NextRequest) {
     });
   } catch (error) {
     console.error("[dispatch/status error]", error);
-    return NextResponse.json({ success: false, error: "Status update error" }, { status: 500 });
+    return dbErrorResponse(error, "Status update failed. Please try again.");
   }
 }

@@ -3,6 +3,10 @@ import { getSupabase } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
 import { sendPushNotification } from "@/lib/push-server";
 import { sendWhatsAppNotification } from "@/lib/whatsapp";
+import { dbUnavailableIfUnconfigured, serviceUnavailable } from "@/lib/api-errors";
+
+const SOS_FALLBACK =
+  "Emergency dispatch is temporarily unavailable. If this is a life-threatening emergency, call 112 now. Otherwise please try again in a moment.";
 
 // ═══════════════════════════════════════════════════════
 // POST /api/dispatch/sos
@@ -44,13 +48,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const supabase = getSupabase();
-
-    let hirerId = body.hirerId;
-    if (!hirerId) {
-      const jwt = await getUserFromRequest(req.cookies);
-      if (jwt?.sub) hirerId = jwt.sub;
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
     }
+    const hirerId = jwt.sub;
+    const unavailable = dbUnavailableIfUnconfigured(SOS_FALLBACK);
+    if (unavailable) return unavailable;
+    const supabase = getSupabase();
 
     // 2. Map problemType to trade
     const trade = body.trade || tradeMap[problemType] || "electrician";
@@ -69,7 +74,7 @@ export async function POST(req: NextRequest) {
     const { data: job, error: jobError } = await supabase
       .from("jobs")
       .insert({
-        hirer_id: hirerId || null,
+        hirer_id: hirerId,
         trade,
         problem_type: problemType,
         description: `EMERGENCY SOS: ${problemType.replace(/_/g, " ")}`,
@@ -88,10 +93,7 @@ export async function POST(req: NextRequest) {
 
     if (jobError || !job) {
       console.error("[dispatch/sos create job error]", jobError);
-      return NextResponse.json(
-        { success: false, error: "Failed to create emergency dispatch" },
-        { status: 500 }
-      );
+      return serviceUnavailable(SOS_FALLBACK);
     }
 
     // 5. Find nearby online workers (radius 15km for SOS)
@@ -154,7 +156,7 @@ export async function POST(req: NextRequest) {
       distance_km: w.distance_km || nearestDist,
       payout_amount: Math.round(Number(w.starting_price || estimatedPrice) * 1.25),
       expires_at: expiresAt,
-      status: "sent",
+      status: "pending",
       created_at: new Date().toISOString(),
     }));
 
@@ -210,9 +212,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("[dispatch/sos error]", error);
-    return NextResponse.json(
-      { success: false, error: "Internal SOS dispatch error" },
-      { status: 500 }
-    );
+    // Safety path: never a bare 500 — always the fallback guidance.
+    return serviceUnavailable(SOS_FALLBACK);
   }
 }

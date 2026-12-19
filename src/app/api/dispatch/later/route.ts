@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, calculateDistance } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
+import { generateNumericOtp } from "@/lib/otp";
 import { createEscrowOrder } from "@/lib/razorpay";
 import { sendPushNotification } from "@/lib/push-server";
 import { sendWhatsAppNotification } from "@/lib/whatsapp";
@@ -35,11 +36,11 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabase();
 
-    let hirerId = body.hirerId;
-    if (!hirerId) {
-      const jwt = await getUserFromRequest(req.cookies);
-      if (jwt?.sub) hirerId = jwt.sub;
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
     }
+    const hirerId = jwt.sub;
 
     // 1. Conflict Check: check if worker has booking within ±2 hours of scheduledFor
     const startTime = new Date(new Date(scheduledFor).getTime() - 2 * 3600000).toISOString();
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Failed to create scheduled job" }, { status: 500 });
     }
 
-    const otp = String(Math.floor(1000 + Math.random() * 9000));
+    const otp = generateNumericOtp(4);
 
     // 4. Create Booking
     const { data: booking, error: bookingError } = await supabase
@@ -127,7 +128,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 5. Create Razorpay order for visit_charge amount
-    let orderId = `KON-${booking.id.slice(0, 8)}`;
+    let orderId: string | null = null;
     try {
       const order = await createEscrowOrder({
         bookingId: booking.id,
@@ -136,7 +137,7 @@ export async function POST(req: NextRequest) {
         hirerName: "Hirer",
         description: `Visit charge deposit for ${problemType}`,
       });
-      if (order?.orderId) orderId = order.orderId;
+      if (order?.orderId && !order.orderId.startsWith("order_mock_")) orderId = order.orderId;
     } catch {}
 
     const formattedDate = new Date(scheduledFor).toLocaleDateString("en-IN", {

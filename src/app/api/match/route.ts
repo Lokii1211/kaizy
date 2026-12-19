@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from '@/lib/supabase';
+import { dbUnavailableIfUnconfigured, dbErrorResponse } from '@/lib/api-errors';
 
 // ============================================================
 // Kaizy — SMART MATCHING API
@@ -38,11 +39,11 @@ async function fetchRealWorkers(trade: string, lat: number, lng: number, maxDist
   const { data: dbWorkers } = await query.limit(20);
 
   if (dbWorkers && dbWorkers.length > 0) {
-    return dbWorkers.map((w: Record<string, unknown>) => {
+    return dbWorkers.filter((w: Record<string, unknown>) => w.latitude != null && w.longitude != null).map((w: Record<string, unknown>) => {
       const name = String((w.users as Record<string, unknown>)?.name || 'Worker');
       const tradePrimary = String(w.trade_primary || 'technician').toLowerCase();
-      const workerLat = Number(w.latitude || lat + (Math.random() - 0.5) * 0.02);
-      const workerLng = Number(w.longitude || lng + (Math.random() - 0.5) * 0.02);
+      const workerLat = Number(w.latitude);
+      const workerLng = Number(w.longitude);
       const dist = haversine(lat, lng, workerLat, workerLng);
 
       return {
@@ -51,7 +52,7 @@ async function fetchRealWorkers(trade: string, lat: number, lng: number, maxDist
         initials: name.split(" ").map(s => s[0]).join("").toUpperCase().slice(0, 2),
         trade: tradePrimary.charAt(0).toUpperCase() + tradePrimary.slice(1).replace(/_/g, ' '),
         tradeIcon: tradeIcons[tradePrimary] || "🔧",
-        rating: Number(w.avg_rating || 4.0 + Math.random() * 0.9),
+        rating: Number(w.avg_rating || 0),
         jobs: Number(w.total_jobs || 0),
         dist: Math.round(dist * 100) / 100,
         price: Number(w.rate_hourly || 400),
@@ -72,8 +73,16 @@ async function fetchRealWorkers(trade: string, lat: number, lng: number, maxDist
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ success: false, error: "JSON body required: { trade, lat, lng }" }, { status: 400 });
+    }
     const { trade, lat = 11.0168, lng = 76.9558, maxDistance = 15, onlineOnly = true, sortBy = "smart", limit = 5 } = body;
+    if (!trade || typeof trade !== 'string' || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+      return NextResponse.json({ success: false, error: "trade, lat and lng are required" }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured("Worker matching is temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let results: any[] = await fetchRealWorkers(trade, lat, lng, maxDistance, onlineOnly);
@@ -121,19 +130,30 @@ export async function POST(request: NextRequest) {
         timestamp: new Date().toISOString(),
       },
     });
-  } catch {
-    return NextResponse.json({ success: false, error: "Invalid request" }, { status: 400 });
+  } catch (error) {
+    console.error("[match POST error]", error);
+    return dbErrorResponse(error, "Matching failed. Please try again.");
   }
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const trade = searchParams.get("trade") || "All";
-  const lat = parseFloat(searchParams.get("lat") || "11.0168");
-  const lng = parseFloat(searchParams.get("lng") || "76.9558");
+  try {
+    const { searchParams } = new URL(request.url);
+    const trade = searchParams.get("trade") || "All";
+    const lat = parseFloat(searchParams.get("lat") || "11.0168");
+    const lng = parseFloat(searchParams.get("lng") || "76.9558");
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return NextResponse.json({ success: false, error: "Invalid lat/lng" }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured("Worker matching is temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
 
-  const results = await fetchRealWorkers(trade, lat, lng, 15, true);
-  results.sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a.dist) - Number(b.dist));
+    const results = await fetchRealWorkers(trade, lat, lng, 15, true);
+    results.sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a.dist) - Number(b.dist));
 
-  return NextResponse.json({ success: true, data: { workers: results.slice(0, 5), total: results.length } });
+    return NextResponse.json({ success: true, data: { workers: results.slice(0, 5), total: results.length } });
+  } catch (error) {
+    console.error("[match GET error]", error);
+    return dbErrorResponse(error, "Matching failed. Please try again.");
+  }
 }

@@ -3,6 +3,7 @@ import { getSupabase } from '@/lib/supabase';
 import { generateJWT } from '@/lib/auth';
 import { verifyOTP, normalizePhone } from '@/lib/otp';
 import { rateLimits, getClientIP } from '@/lib/rateLimit';
+import { isDbConfigured, serviceUnavailable } from '@/lib/api-errors';
 
 // ═══════════════════════════════════════════════════════
 // POST /api/auth/verify-otp
@@ -44,6 +45,18 @@ export async function POST(req: NextRequest) {
         { success: false, error: 'OTP must be a 6-digit number' },
         { status: 400 }
       );
+    }
+
+    const phoneRl = rateLimits.auth(`verify:${cleanPhone}`);
+    if (!phoneRl.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Too many verification attempts. Please wait.' },
+        { status: 429 }
+      );
+    }
+
+    if (!isDbConfigured()) {
+      return serviceUnavailable('Login is temporarily unavailable. Please try again shortly.');
     }
 
     // 1. Verify OTP
@@ -115,10 +128,7 @@ export async function POST(req: NextRequest) {
 
       if (createError || !newUser) {
         console.error('[verify-otp] User create error:', createError);
-        return NextResponse.json(
-          { success: false, error: 'Failed to create user account. Please try again.' },
-          { status: 500 }
-        );
+        return serviceUnavailable('Could not complete login. Please try again shortly.');
       }
       user = newUser;
     }
@@ -165,8 +175,16 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (error) {
     console.error('[POST /api/auth/verify-otp error]', error);
+    if (
+      !isDbConfigured() ||
+      (error instanceof Error &&
+        (error.message.includes('Database not configured') ||
+          error.message.includes('JWT_SECRET is not configured')))
+    ) {
+      return serviceUnavailable('Login is temporarily unavailable. Please try again shortly.');
+    }
     return NextResponse.json(
-      { success: false, error: 'Internal server error while verifying OTP' },
+      { success: false, error: 'Failed to verify OTP. Please try again.' },
       { status: 500 }
     );
   }

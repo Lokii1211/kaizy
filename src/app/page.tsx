@@ -10,7 +10,7 @@ import LoadingShell from "@/components/LoadingShell";
 import { WorkerCardSkeleton } from "@/components/Skeletons";
 import { formatPrice } from "@/lib/formatters";
 import UserAvatar from "@/components/UserAvatar";
-import { getSupabase } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
 
 // ============================================================
 // KAIZY HIRER HOME — Real Mapbox GL Map + Supabase Realtime
@@ -18,6 +18,13 @@ import { getSupabase } from "@/lib/supabase";
 // ============================================================
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
+
+// Live worker data needs the public Supabase client. When these env vars are
+// absent (e.g. a fresh local checkout) the homepage must still render with a
+// graceful "live data unavailable" state instead of crashing.
+const SUPABASE_CONFIGURED = Boolean(
+  process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+);
 
 const TRADES = [
   { icon: "⚡", name: "Electrician", key: "electrician", color: "#FF6B00" },
@@ -74,7 +81,7 @@ interface RealWorker {
   lng: number;
 }
 
-export default function HomePage() {
+function HirerHomePage() {
   const { isDark, toggle } = useTheme();
   const { userType, loading: authLoading } = useAuth();
   const { locale } = useI18n();
@@ -90,6 +97,8 @@ export default function HomePage() {
   const [notified, setNotified] = useState<boolean>(false);
   const [liveTime, setLiveTime] = useState<string>("");
   const [isVoiceListening, setIsVoiceListening] = useState<boolean>(false);
+  const [liveCountUnavailable, setLiveCountUnavailable] = useState<boolean>(!SUPABASE_CONFIGURED);
+  const [workersUnavailable, setWorkersUnavailable] = useState<boolean>(!SUPABASE_CONFIGURED);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,17 +107,6 @@ export default function HomePage() {
   const markersRef = useRef<any[]>([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const userMarkerRef = useRef<any>(null);
-
-  // ── ROLE CHECK: Workers go to /dashboard/worker ──
-  useEffect(() => {
-    if (userType === "worker") {
-      router.replace("/dashboard/worker");
-    }
-  }, [userType, router]);
-
-  if (userType === "worker") {
-    return <LoadingShell />;
-  }
 
   // ── 1. REAL GPS LOCATION & REVERSE GEOCODING ──
   useEffect(() => {
@@ -165,7 +163,11 @@ export default function HomePage() {
 
   // ── 2. REAL LIVE ONLINE WORKER COUNT (Postgres Realtime) ──
   useEffect(() => {
-    const supabase = getSupabase();
+    if (!SUPABASE_CONFIGURED || !supabase) {
+      setOnlineCount(0);
+      setLiveCountUnavailable(true);
+      return;
+    }
 
     const fetchCount = async () => {
       try {
@@ -176,37 +178,57 @@ export default function HomePage() {
 
         if (!error && count !== null) {
           setOnlineCount(count);
+          setLiveCountUnavailable(false);
+        } else {
+          setLiveCountUnavailable(true);
         }
       } catch (err) {
         console.error("[online-count error]", err);
+        setLiveCountUnavailable(true);
       }
     };
 
     fetchCount();
 
-    // Subscribe to realtime changes in worker_profiles
-    const channel = supabase
-      .channel("online-count")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "worker_profiles",
-        },
-        () => {
-          fetchCount();
-        }
-      )
-      .subscribe();
+    // Subscribe to realtime changes in worker_profiles. Guarded: a realtime
+    // failure must never take the homepage down with it.
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      channel = supabase
+        .channel("online-count")
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "worker_profiles",
+          },
+          () => {
+            fetchCount();
+          }
+        )
+        .subscribe();
+    } catch (err) {
+      console.error("[online-count realtime error]", err);
+    }
 
     return () => {
-      supabase.removeChannel(channel);
+      if (channel) {
+        try {
+          supabase.removeChannel(channel);
+        } catch {}
+      }
     };
   }, []);
 
   // ── 3. REAL NEARBY WORKERS QUERY (30s auto-refresh) ──
   const fetchNearbyWorkers = useCallback(async () => {
+    if (!SUPABASE_CONFIGURED) {
+      setWorkers([]);
+      setWorkersUnavailable(true);
+      setLoadingWorkers(false);
+      return;
+    }
     if (!location) return;
 
     try {
@@ -219,16 +241,21 @@ export default function HomePage() {
       });
 
       const res = await fetch(`/api/workers/nearby?${queryParams.toString()}`);
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
 
-      if (json.success && json.data?.workers) {
+      if (res.ok && json?.success && json.data?.workers) {
         setWorkers(json.data.workers);
+        setWorkersUnavailable(false);
       } else {
+        // API/DB error (e.g. database not configured server-side): show the
+        // unavailable state rather than claiming no workers are online.
         setWorkers([]);
+        setWorkersUnavailable(true);
       }
     } catch (err) {
       console.error("[fetchNearbyWorkers error]", err);
       setWorkers([]);
+      setWorkersUnavailable(true);
     } finally {
       setLoadingWorkers(false);
     }
@@ -254,7 +281,7 @@ export default function HomePage() {
 
   // ── 5. REAL MAPBOX MAP INITIALIZATION (Full bleed, 0 margin, zero controls) ──
   useEffect(() => {
-    if (!mapContainerRef.current || !location) return;
+    if (!MAPBOX_TOKEN || !mapContainerRef.current || !location) return;
 
     let isCancelled = false;
 
@@ -274,8 +301,7 @@ export default function HomePage() {
         if (isCancelled || !mapContainerRef.current) return;
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (mapboxglModule as any).accessToken =
-          MAPBOX_TOKEN || "pk.eyJ1Ijoia2FpenkiLCJhIjoiY2x6c2FmZXJ0MDAwMDJqcTE4bnNkOGpxayJ9.dev";
+        (mapboxglModule as any).accessToken = MAPBOX_TOKEN;
 
         if (!mapRef.current) {
           const map = new mapboxglModule.Map({
@@ -453,7 +479,13 @@ export default function HomePage() {
       <div
         ref={mapContainerRef}
         className="fixed inset-0 w-full h-full z-0 overflow-hidden"
-        style={{ margin: 0, padding: 0, border: "none" }}
+        style={{
+          margin: 0,
+          padding: 0,
+          border: "none",
+          background:
+            "radial-gradient(ellipse at 50% 35%, rgba(255,107,0,0.18) 0%, rgba(10,10,10,0) 55%), linear-gradient(180deg, #141414 0%, #050505 100%)",
+        }}
       />
 
       {/* ── TOP BAR (Glassmorphism overlay) ── */}
@@ -519,10 +551,21 @@ export default function HomePage() {
             </span>
           </div>
           <div className="flex items-center gap-2 mt-0.5">
-            <div className="w-2 h-2 rounded-full bg-green-500 online-dot" />
-            <p className="text-[11px] font-bold text-green-400">
-              {onlineCount} verified workers online
-            </p>
+            {liveCountUnavailable ? (
+              <>
+                <div className="w-2 h-2 rounded-full bg-white/40" />
+                <p className="text-[11px] font-bold text-white/60">
+                  Live worker counts unavailable right now
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="w-2 h-2 rounded-full bg-green-500 online-dot" />
+                <p className="text-[11px] font-bold text-green-400">
+                  {onlineCount} verified workers online
+                </p>
+              </>
+            )}
           </div>
         </div>
 
@@ -642,8 +685,36 @@ export default function HomePage() {
           </div>
         )}
 
+        {/* ── UNAVAILABLE STATE (live data / database not configured) ── */}
+        {!loadingWorkers && workersUnavailable && workers.length === 0 && (
+          <div className="mx-4 p-4 rounded-[20px] bg-white/5 border border-white/10 text-center anim-fade">
+            <span className="text-[28px] mb-1 block">🛠️</span>
+            <h3 className="text-[14px] font-black text-white">
+              Live worker data isn&apos;t available right now
+            </h3>
+            <p className="text-[11px] font-medium text-white/60 mt-0.5 mb-3">
+              You can still browse services, or try again in a moment.
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <Link
+                href="/search"
+                className="px-5 py-2.5 rounded-full bg-[#FF6B00] text-white text-[12px] font-black shadow-md active:scale-95 transition-all"
+              >
+                Browse services
+              </Link>
+              <button
+                type="button"
+                onClick={fetchNearbyWorkers}
+                className="px-5 py-2.5 rounded-full bg-white/10 text-white text-[12px] font-black active:scale-95 transition-all"
+              >
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ── 6. EMPTY STATE (No workers online) ── */}
-        {!loadingWorkers && workers.length === 0 && (
+        {!loadingWorkers && !workersUnavailable && workers.length === 0 && (
           <div className="mx-4 p-4 rounded-[20px] bg-white/5 border border-white/10 text-center anim-fade">
             <span className="text-[28px] mb-1 block">🌙</span>
             <h3 className="text-[14px] font-black text-white">
@@ -741,4 +812,22 @@ export default function HomePage() {
       </div>
     </div>
   );
+}
+
+export default function HomePage() {
+  const { userType } = useAuth();
+  const router = useRouter();
+
+  // ── ROLE CHECK: Workers go to /dashboard/worker ──
+  useEffect(() => {
+    if (userType === "worker") {
+      router.replace("/dashboard/worker");
+    }
+  }, [userType, router]);
+
+  if (userType === "worker") {
+    return <LoadingShell />;
+  }
+
+  return <HirerHomePage />;
 }

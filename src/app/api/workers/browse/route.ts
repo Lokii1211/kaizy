@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { dbUnavailableIfUnconfigured, dbErrorResponse } from "@/lib/api-errors";
 
 // ═══════════════════════════════════════════════════════
 // GET /api/workers/browse
@@ -16,6 +17,16 @@ export async function GET(req: NextRequest) {
     const lng = parseFloat(searchParams.get("lng") || "76.9558");
     const page = parseInt(searchParams.get("page") || "1", 10);
     const limit = parseInt(searchParams.get("limit") || "20", 10);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !(page >= 1) || !(limit >= 1 && limit <= 100)) {
+      return NextResponse.json({ success: false, error: "Invalid lat/lng/page/limit" }, { status: 400 });
+    }
+    // trade is interpolated into a PostgREST .or() filter — whitelist shape.
+    if (trade && !/^[a-z_]+$/i.test(trade)) {
+      return NextResponse.json({ success: false, error: "Invalid trade" }, { status: 400 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured("Worker search is temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
 
     const supabase = getSupabase();
 
@@ -85,8 +96,8 @@ export async function GET(req: NextRequest) {
           photo: userObj?.profile_photo || null,
           trade: primaryTrade,
           trade_primary: primaryTrade,
-          rating: Number(w.avg_rating || w.rating || 4.8),
-          totalJobs: Number(w.total_jobs || w.jobs_completed || 24),
+          rating: Number(w.avg_rating || w.rating || 0),
+          totalJobs: Number(w.total_jobs || w.jobs_completed || 0),
           distance: distanceKm,
           distance_km: distanceKm,
           eta: etaMinutes,
@@ -127,6 +138,6 @@ export async function GET(req: NextRequest) {
     });
   } catch (error) {
     console.error("[api/workers/browse error]", error);
-    return NextResponse.json({ success: false, error: "Failed to browse workers" }, { status: 500 });
+    return dbErrorResponse(error, "Failed to browse workers");
   }
 }

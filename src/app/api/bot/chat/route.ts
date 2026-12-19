@@ -10,7 +10,7 @@ import { getUserFromRequest } from "@/lib/auth";
 export async function POST(req: NextRequest) {
   try {
     const jwt = await getUserFromRequest(req.cookies);
-    let userId = req.headers.get("x-user-id") || jwt?.sub || null;
+    const userId = jwt?.sub || null;
 
     const body = await req.json().catch(() => ({}));
     const { message, language = "en" } = body;
@@ -21,11 +21,8 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabase();
 
-    // If userId not found from token/headers, fallback to any active user or default profile
-    if (!userId) {
-      const { data: firstUser } = await supabase.from("users").select("id").limit(1).maybeSingle();
-      if (firstUser?.id) userId = firstUser.id;
-    }
+    // Anonymous callers get NO user context. Never fall back to another
+    // user's profile/bookings/earnings.
 
     // 1. Fetch user context, recent bookings, and 30-day earnings in parallel
     const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString();

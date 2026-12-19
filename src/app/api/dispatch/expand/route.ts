@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { getUserFromRequest } from "@/lib/auth";
+import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from "@/lib/api-errors";
 
 // ═══════════════════════════════════════════════════════
 // POST /api/dispatch/expand
@@ -14,6 +16,12 @@ export async function POST(req: NextRequest) {
     if (!jobId) {
       return NextResponse.json({ success: false, error: "jobId required" }, { status: 400 });
     }
+    const jwt = await getUserFromRequest(req.cookies);
+    if (!jwt?.sub) {
+      return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+    }
+    const unavailable = dbUnavailableIfUnconfigured("Dispatch is temporarily unavailable. Please try again shortly.");
+    if (unavailable) return unavailable;
 
     const supabase = getSupabase();
 
@@ -26,6 +34,9 @@ export async function POST(req: NextRequest) {
 
     if (jobError || !job) {
       return NextResponse.json({ success: false, error: "Job not found" }, { status: 404 });
+    }
+    if (job.hirer_id !== jwt.sub) {
+      return NextResponse.json({ success: false, error: "Forbidden: only the job customer can expand the search" }, { status: 403 });
     }
 
     // 2. Fetch existing alerted worker IDs
@@ -63,11 +74,15 @@ export async function POST(req: NextRequest) {
       distance_km: w.distance_km || 4.2,
       payout_amount: Math.round(Number(w.starting_price || 350) * 1.3),
       expires_at: newExpiresAt,
-      status: "sent",
+      status: "pending",
       created_at: new Date().toISOString(),
     }));
 
-    await supabase.from("job_alerts").insert(newAlerts);
+    const { error: insertError } = await supabase.from("job_alerts").insert(newAlerts);
+    if (insertError) {
+      console.error("[dispatch/expand insert error]", insertError);
+      return serviceUnavailable("Could not alert more workers. Please try again.");
+    }
 
     // Update job expires_at
     await supabase.from("jobs").update({ expires_at: newExpiresAt }).eq("id", jobId);
@@ -80,6 +95,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("[dispatch/expand error]", error);
-    return NextResponse.json({ success: false, error: "Expansion failed" }, { status: 500 });
+    return dbErrorResponse(error, "Expansion failed. Please try again.");
   }
 }

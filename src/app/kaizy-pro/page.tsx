@@ -4,19 +4,21 @@ import { useState } from "react";
 import Link from "next/link";
 
 // ═══════════════════════════════════════
-// KAIZY PRO — Premium Worker Subscription
+// KAIZY PRO — Premium Worker Subscription (NOT YET OPEN)
 // Bible ref: PreLaunch Complete Bible → Part 10
 // ₹299/month: 0% commission, top placement, priority alerts
 // Eligibility: 100+ jobs, 4.5+ rating
+// There is no /api/payments/subscribe endpoint yet, so this page must not
+// attempt a purchase. Re-enable the button only when the server-side
+// subscription + entitlement flow exists.
 // ═══════════════════════════════════════
 
 export default function KaizyProPage() {
   const [selectedPlan, setSelectedPlan] = useState<"monthly" | "yearly">("monthly");
-  const [loading, setLoading] = useState(false);
 
   const plans = {
-    monthly: { price: 299, per: "/month", save: null, razorpayPlan: "plan_monthly_299" },
-    yearly: { price: 2499, per: "/year", save: "Save ₹1,089 (30%)", razorpayPlan: "plan_yearly_2499" },
+    monthly: { price: 299, per: "/month", months: 1, save: null as string | null },
+    yearly: { price: 2499, per: "/year", months: 12, save: "Save ₹1,089 (30%)" as string | null },
   };
 
   const features = [
@@ -27,26 +29,6 @@ export default function KaizyProPage() {
     { emoji: "📊", title: "Advanced Stats", desc: "Revenue trends, peak hours, demand heatmap." },
     { emoji: "📞", title: "Priority Support", desc: "Dedicated WhatsApp support line. Response in < 5 min." },
   ];
-
-  const handleSubscribe = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/payments/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          plan: selectedPlan,
-          amount: plans[selectedPlan].price,
-          razorpayPlan: plans[selectedPlan].razorpayPlan,
-        }),
-      });
-      const data = await res.json();
-      if (data.success && data.data?.paymentUrl) {
-        window.location.href = data.data.paymentUrl;
-      }
-    } catch {}
-    setLoading(false);
-  };
 
   return (
     <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
@@ -169,7 +151,7 @@ export default function KaizyProPage() {
             If you do <strong style={{ color: "var(--text-1)" }}>60+ jobs/month</strong>, you save:
           </p>
           <p className="text-[28px] font-black" style={{ color: "#00D084" }}>
-            ₹{60 * 5 - plans[selectedPlan].price}/month
+            ₹{60 * 5 - Math.round(plans[selectedPlan].price / plans[selectedPlan].months)}/month
           </p>
           <p className="text-[11px] mt-1" style={{ color: "var(--text-3)" }}>
             vs paying ₹5 per job on the free plan
@@ -182,13 +164,13 @@ export default function KaizyProPage() {
             Eligibility
           </p>
           {[
-            { check: true, text: "100+ completed jobs" },
-            { check: true, text: "4.5+ average rating" },
-            { check: true, text: "Aadhaar verified" },
-            { check: true, text: "< 5% cancellation rate" },
+            { text: "100+ completed jobs" },
+            { text: "4.5+ average rating" },
+            { text: "Aadhaar verified" },
+            { text: "< 5% cancellation rate" },
           ].map((item, i) => (
             <div key={i} className="flex items-center gap-2 py-1.5">
-              <span className="text-[14px]">{item.check ? "✅" : "❌"}</span>
+              <span className="text-[14px]" style={{ color: "var(--text-3)" }}>•</span>
               <span className="text-[13px] font-medium" style={{ color: "var(--text-2)" }}>
                 {item.text}
               </span>
@@ -196,22 +178,24 @@ export default function KaizyProPage() {
           ))}
         </div>
 
-        {/* Subscribe button */}
+        {/* Subscribe button — disabled until the subscription backend exists */}
         <button
-          onClick={handleSubscribe}
-          disabled={loading}
-          className="w-full rounded-[16px] py-4 text-[15px] font-black active:scale-[0.97] transition-all mb-4"
+          type="button"
+          disabled
+          aria-disabled="true"
+          className="w-full rounded-[16px] py-4 text-[15px] font-black mb-4 cursor-not-allowed"
           style={{
             background: "linear-gradient(135deg, #FFD700, #FF8C00)",
             color: "#1C1C1E",
-            boxShadow: "0 4px 20px rgba(255,140,0,0.3)",
+            opacity: 0.55,
           }}
         >
-          {loading ? "Processing..." : `👑 Subscribe for ₹${plans[selectedPlan].price}${plans[selectedPlan].per}`}
+          👑 Kaizy Pro — Coming Soon
         </button>
 
-        <p className="text-[10px] text-center" style={{ color: "var(--text-3)" }}>
-          Cancel anytime. No lock-in. Managed via Razorpay Subscriptions.
+        <p className="text-[11px] text-center font-semibold" style={{ color: "var(--text-2)" }}>
+          Subscriptions aren&apos;t open yet, so no payment will be taken.
+          We&apos;ll announce here when Kaizy Pro launches.
         </p>
       </div>
     </div>
