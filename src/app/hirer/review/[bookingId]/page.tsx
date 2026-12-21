@@ -211,7 +211,7 @@ export default function HirerReviewPage() {
         }),
       });
 
-      // Navigate to Hirer home with review confirmation
+      // Navigate to Customer home with review confirmation
       if (typeof window !== "undefined") {
         sessionStorage.setItem(
           "kaizy_toast_message",

@@ -94,7 +94,7 @@ function ReviewContent() {
     <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
       <div className="px-4 pt-4 pb-2">
         <h1 className="text-[18px] font-black" style={{ color: "var(--text-1)" }}>How was {workerName.split(" ")[0]}? 🌟</h1>
-        <p className="text-[11px] mt-1" style={{ color: "var(--text-3)" }}>Your review helps other hirers</p>
+        <p className="text-[11px] mt-1" style={{ color: "var(--text-3)" }}>Your review helps other customers</p>
       </div>
       <div className="flex items-center gap-3 rounded-[12px] p-3 mx-4 mb-3" style={{ background: "var(--bg-card)", border: "1px solid var(--border-1)" }}>
         <div className="rounded-full flex items-center justify-center text-[18px] font-black text-white shrink-0" style={{ width: 44, height: 44, background: "#8B5CF6" }}>{workerInitial}</div>

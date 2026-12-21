@@ -8,7 +8,7 @@ import Link from "next/link";
 // ============================================================
 
 interface AdminStats {
-  users: { total: number; workers: number; hirers: number; workersOnline: number };
+  users: { total: number; workers: number; customers: number; workersOnline: number };
   bookings: { total: number; today: number; thisWeek: number; completed: number; pending: number; cancelled: number };
   revenue: { totalCommission: number; paidCommission: number; pendingCommission: number; commissionPerJob: number; estimatedMonthly: number };
   recentBookings: Array<{ id: string; status: string; created_at: string; total_amount: number }>;
@@ -144,7 +144,7 @@ export default function AdminDashboard() {
           {[
             { v: s?.users.total || 0, l: "Total", c: "var(--text-1)", icon: "👥" },
             { v: s?.users.workers || 0, l: "Workers", c: "var(--brand)", icon: "🔧" },
-            { v: s?.users.hirers || 0, l: "Hirers", c: "#3B82F6", icon: "🏠" },
+            { v: s?.users.customers || 0, l: "Customers", c: "#3B82F6", icon: "🏠" },
             { v: s?.users.workersOnline || 0, l: "Online", c: "var(--success)", icon: "🟢" },
           ].map(stat => (
             <div key={stat.l} className="rounded-xl p-3 text-center" style={{ background: "var(--bg-card)" }}>

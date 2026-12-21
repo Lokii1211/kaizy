@@ -109,7 +109,7 @@ export default function DesktopSidebar() {
           <span className="text-[20px]">{userType === "worker" ? "👷" : "🏠"}</span>
           <div className="flex-1 min-w-0">
             <p className="text-[11px] font-black capitalize" style={{ color: "var(--brand)" }}>
-              {userType === "worker" ? "Worker" : "Home Owner"}
+              {userType === "worker" ? "Worker" : "Customer"}
             </p>
             <p className="text-[9px] truncate" style={{ color: "var(--text-3)" }}>
               {user?.name || "Set up your profile"}

@@ -4,7 +4,7 @@ import { useState } from "react";
 
 // ============================================================
 // PRICE BREAKDOWN — CRED-style transparent pricing
-// Bible HIRER-01: "Never surprise a hirer. Show everything upfront."
+// Bible HIRER-01: "Never surprise a customer. Show everything upfront."
 // Shows: Base + Distance + Platform fee + Insurance = Total
 // ============================================================
 

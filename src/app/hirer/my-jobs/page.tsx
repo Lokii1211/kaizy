@@ -221,7 +221,7 @@ export default function HirerMyJobsPage() {
       await fetch("/api/bookings/cancel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId: bId, reason: "Cancelled by Hirer" }),
+        body: JSON.stringify({ bookingId: bId, reason: "Cancelled by Customer" }),
       });
       setCancellingBookingId(null);
       fetchAllJobs();

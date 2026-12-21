@@ -34,7 +34,7 @@ export default function PrivacyPage() {
           <ul className="list-disc pl-5 space-y-1">
             <li>To match you with verified skilled workers near your location</li>
             <li>To enable real-time GPS tracking during active bookings</li>
-            <li>To facilitate communication between hirers and workers via in-app chat</li>
+            <li>To facilitate communication between customers and workers via in-app chat</li>
             <li>To compute KaizyScore for workers (reliability & quality metric)</li>
             <li>To process referral rewards and incentive bonuses</li>
             <li>To send booking updates, payment confirmations, and SOS alerts</li>

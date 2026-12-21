@@ -819,7 +819,7 @@ function BookingContent() {
       <div className="min-h-screen pb-20" style={{ background: "var(--bg-app)" }}>
         <div className="px-4 pt-4">
           <h1 className="text-[18px] font-black tracking-tight mb-1" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>How was {w?.name}? 🌟</h1>
-          <p className="text-[11px] mb-4" style={{ color: "var(--text-3)" }}>Your review helps other hirers find great workers</p>
+          <p className="text-[11px] mb-4" style={{ color: "var(--text-3)" }}>Your review helps other customers find great workers</p>
 
           {/* Worker card */}
           <div className="flex items-center gap-3 rounded-xl p-3 mb-4" style={{ background: "var(--bg-card)" }}>

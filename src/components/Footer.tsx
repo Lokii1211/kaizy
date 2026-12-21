@@ -27,7 +27,7 @@ export default function Footer() {
             Join 55 crore skilled workers building their digital work identity.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href="/register/worker"
+            <Link href="/login?role=worker&mode=signup"
                   className="px-8 py-3 rounded-[16px] text-base font-bold text-white inline-flex items-center justify-center gap-2 active:scale-95 transition-transform"
                   style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}>
               I&apos;m a Worker ↗
@@ -75,7 +75,7 @@ export default function Footer() {
           {/* Link Columns */}
           {[
             { title: "For Workers", links: [
-              { name: "Register", href: "/register/worker" },
+              { name: "Register", href: "/login?role=worker&mode=signup" },
               { name: "Find Jobs", href: "/marketplace" },
               { name: "KaizyPass", href: "/worker/profile" },
               { name: "KaizyScore", href: "#" },

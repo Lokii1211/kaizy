@@ -8,7 +8,7 @@ import UserAvatar from "@/components/UserAvatar";
 import LoadingShell from "@/components/LoadingShell";
 
 // ============================================================
-// WORKER REVIEW SCREEN (Rating the Hirer)
+// WORKER REVIEW SCREEN (Rating the Customer)
 // Route: /worker/review-hirer/[bookingId]
 // 3-Star Simplicity · Quick Customer Tags · Direct /dashboard/worker Routing
 // ============================================================

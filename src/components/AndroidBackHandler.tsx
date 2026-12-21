@@ -10,7 +10,7 @@ import { useRouter, usePathname } from "next/navigation";
 // ============================================================
 
 const parentMap: Record<string, string> = {
-  // Hirer & Booking Flows
+  // Customer & Booking Flows
   "/hirer/sos": "/",
   "/hirer/sos/searching": "/hirer/sos",
   "/emergency": "/",

@@ -5,7 +5,7 @@ import { useState, useRef, useCallback } from "react";
 /**
  * ═══ VOICE SEARCH COMPONENT ═══
  * Uses Web Speech API for voice-first search
- * Bible ref: PreLaunch Complete Bible → Part 6 (Hirer Experience)
+ * Bible ref: PreLaunch Complete Bible → Part 6 (Customer Experience)
  * "Voice-first search in Tamil and Hindi"
  * Supports: English, Tamil, Hindi
  */

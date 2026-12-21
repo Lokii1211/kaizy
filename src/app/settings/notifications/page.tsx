@@ -18,7 +18,7 @@ const prefGroups: PrefGroup[] = [
   {
     title: "Job Alerts", icon: "💼",
     items: [
-      { label: "New job nearby", desc: "When a hirer posts a job matching your trade within 5km", key: "job_nearby", default: true },
+      { label: "New job nearby", desc: "When a customer posts a job matching your trade within 5km", key: "job_nearby", default: true },
       { label: "Urgent jobs (SOS)", desc: "Emergency roadside or urgent repair requests", key: "job_sos", default: true },
       { label: "High-value jobs", desc: "Jobs above ₹1,000 matching your specialization", key: "job_high", default: true },
     ],
@@ -26,10 +26,10 @@ const prefGroups: PrefGroup[] = [
   {
     title: "Booking Updates", icon: "📋",
     items: [
-      { label: "Booking confirmed", desc: "When a hirer confirms and pays for your service", key: "booking_confirm", default: true },
+      { label: "Booking confirmed", desc: "When a customer confirms and pays for your service", key: "booking_confirm", default: true },
       { label: "Booking cancelled", desc: "When a booking is cancelled by the hirer", key: "booking_cancel", default: true },
       { label: "Booking reminders", desc: "30 minutes before your scheduled job", key: "booking_reminder", default: true },
-      { label: "Review received", desc: "When a hirer rates your completed job", key: "booking_review", default: true },
+      { label: "Review received", desc: "When a customer rates your completed job", key: "booking_review", default: true },
     ],
   },
   {

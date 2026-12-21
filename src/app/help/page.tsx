@@ -35,7 +35,7 @@ const categories = [
   { id: "profile", icon: "👤", label: "Profile & Documents", color: "#F59E0B",
     desc: "KYC verification, certifications, and account settings",
     faqs: [
-      { q: "How does the rating system work?", a: "Both workers and hirers rate each other after every job (1-5 stars). Ratings are public and can't be edited." },
+      { q: "How does the rating system work?", a: "Both workers and customers rate each other after every job (1-5 stars). Ratings are public and can't be edited." },
       { q: "Can I dispute a bad rating?", a: "Yes. Go to Help → File Dispute. Our team reviews within 48 hours." },
     ]},
 ];

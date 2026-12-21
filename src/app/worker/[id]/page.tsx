@@ -8,7 +8,7 @@ import UserAvatar from "@/components/UserAvatar";
 import { ProfileSkeleton } from "@/components/Skeletons";
 
 // ============================================================
-// WORKER PROFILE — Full public profile for hirers
+// WORKER PROFILE — Full public profile for customers
 // Hero photo · Stats · Pricing table · Reviews · Book/Schedule
 // ============================================================
 

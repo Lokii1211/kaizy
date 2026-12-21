@@ -25,7 +25,7 @@ export default function KaizyProPage() {
     { emoji: "💰", title: "0% Commission", desc: "Keep 100% of every job earning. No ₹5 deduction." },
     { emoji: "🔝", title: "Top Placement", desc: "Appear first in search results. More jobs, more earnings." },
     { emoji: "⚡", title: "Priority Alerts", desc: "Get job alerts 10 seconds before free-tier workers." },
-    { emoji: "🏅", title: "KaizyPro Badge", desc: "Gold badge on your profile. Hirers trust you more." },
+    { emoji: "🏅", title: "KaizyPro Badge", desc: "Gold badge on your profile. Customers trust you more." },
     { emoji: "📊", title: "Advanced Stats", desc: "Revenue trends, peak hours, demand heatmap." },
     { emoji: "📞", title: "Priority Support", desc: "Dedicated WhatsApp support line. Response in < 5 min." },
   ];

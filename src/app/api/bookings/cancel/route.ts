@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
       await createNotification(
         workerId,
         'BOOKING_CANCELLED',
-        '❌ Booking cancelled by hirer',
+        '❌ Booking cancelled by customer',
         `The hirer cancelled the booking. ${feeReason}`,
         { bookingId }
       );

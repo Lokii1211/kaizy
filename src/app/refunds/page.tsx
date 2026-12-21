@@ -31,7 +31,7 @@ export default function RefundPolicyPage() {
         </div>
 
         {/* Section 1 */}
-        <Section title="1. Cancellation by Hirer (Customer)" items={[
+        <Section title="1. Cancellation by Customer (Customer)" items={[
           "You may cancel a booking at any time before the worker starts the job.",
           "If cancelled within 2 minutes of booking → Full refund, no charges.",
           "If cancelled after worker has been dispatched but before arrival → ₹25 cancellation fee (to compensate worker travel).",
@@ -43,7 +43,7 @@ export default function RefundPolicyPage() {
         <Section title="2. Cancellation by Worker" items={[
           "Workers may cancel before departing for the job without penalty (first 2 times per week).",
           "Repeated cancellations (3+ per week) will reduce the worker's KaizyScore and limit job visibility.",
-          "If a worker cancels after arriving, the hirer receives a full refund and the worker's reliability score is impacted.",
+          "If a worker cancels after arriving, the customer receives a full refund and the worker's reliability score is impacted.",
           "Kaizy will automatically re-dispatch the job to the next available worker.",
         ]} />
 
@@ -53,7 +53,7 @@ export default function RefundPolicyPage() {
           "Full Refund: If the worker does not show up (no OTP verification within 15 minutes of ETA).",
           "Partial Refund (50%): If the job quality is unsatisfactory and a dispute is filed within 2 hours.",
           "No Refund: After job completion and OTP+payment confirmation.",
-          "No Refund: For no-shows by the hirer (worker arrived but hirer was unreachable).",
+          "No Refund: For no-shows by the customer (worker arrived but customer was unreachable).",
         ]} />
 
         {/* Section 4 */}

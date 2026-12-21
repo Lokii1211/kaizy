@@ -437,7 +437,7 @@ export function BookingProvider({ children }: { children: ReactNode }) {
             }
           } catch {}
 
-          // Redirect hirer to live tracking page after brief delay
+          // Redirect customer to live tracking page after brief delay
           setTimeout(() => {
             if (realBookingId && typeof window !== 'undefined') {
               window.location.href = `/tracking?bookingId=${realBookingId}`;

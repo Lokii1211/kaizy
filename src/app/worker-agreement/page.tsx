@@ -37,7 +37,7 @@ export default function WorkerAgreementPage() {
         <Section title="1. Your Role as a Kaizy Partner" items={[
           "You are an independent service provider, not an employee of Kaizy.",
           "You choose when to go online, which jobs to accept or decline, and your working hours.",
-          "Kaizy provides a technology platform to connect you with hirers — we do not supervise your work.",
+          "Kaizy provides a technology platform to connect you with customers — we do not supervise your work.",
           "You are responsible for your own tools, equipment, and transport.",
         ]} />
 
@@ -60,22 +60,22 @@ export default function WorkerAgreementPage() {
           "When online, you'll receive job alerts for nearby jobs matching your trade.",
           "You have 45 seconds to accept or decline each alert.",
           "Once accepted, you must complete the job. Repeated no-shows will reduce your KaizyScore.",
-          "Share OTP with the hirer to verify your arrival before starting work.",
+          "Share OTP with the customer to verify your arrival before starting work.",
           "Take before/after photos of your work for quality verification.",
           "Mark the job as 'Completed' only after finishing all requested work.",
         ]} />
 
         <Section title="5. Payments & Commission" items={[
           "Kaizy charges a flat ₹5 platform fee per completed job (commission).",
-          "For cash payments: Collect full amount from hirer. ₹5 commission is tracked and payable weekly.",
+          "For cash payments: Collect full amount from customer. ₹5 commission is tracked and payable weekly.",
           "For UPI payments: Your payout = job amount - ₹5 commission (auto-deducted).",
           "Payments are processed within 24 hours for UPI bookings.",
           "If pending commission exceeds ₹50, you must clear the balance before accepting new jobs.",
-          "Tips from hirers are 100% yours — no commission on tips.",
+          "Tips from customers are 100% yours — no commission on tips.",
         ]} />
 
         <Section title="6. Code of Conduct" items={[
-          "Treat every hirer with respect and professionalism.",
+          "Treat every customer with respect and professionalism.",
           "Arrive on time and communicate delays proactively.",
           "Do not ask for payments outside the Kaizy platform.",
           "Do not share hirer's personal information (phone, address) with anyone.",
@@ -108,7 +108,7 @@ export default function WorkerAgreementPage() {
         ]} />
 
         <Section title="10. Dispute Resolution" items={[
-          "Disputes between you and hirers are mediated by Kaizy support.",
+          "Disputes between you and customers are mediated by Kaizy support.",
           "Kaizy's decision on disputes is final and binding.",
           "For unresolved issues, contact support@kaizy.in.",
           "This agreement is governed by the laws of India. Courts in Coimbatore, Tamil Nadu shall have exclusive jurisdiction.",

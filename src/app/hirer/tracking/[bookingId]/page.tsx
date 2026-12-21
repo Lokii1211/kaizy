@@ -308,7 +308,7 @@ export default function HirerLiveTrackingPage() {
               .setLngLat([workerPos.lng, workerPos.lat])
               .addTo(map);
 
-            // 2. Hirer Home Pin Marker (Green Marker)
+            // 2. Customer Home Pin Marker (Green Marker)
             const homeEl = document.createElement("div");
             homeEl.innerHTML = `
               <div style="
@@ -443,7 +443,7 @@ export default function HirerLiveTrackingPage() {
       await fetch("/api/bookings/cancel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId, reason: "Hirer cancelled from live tracking" }),
+        body: JSON.stringify({ bookingId, reason: "Customer cancelled from live tracking" }),
       });
       router.replace("/my-bookings");
     } catch {

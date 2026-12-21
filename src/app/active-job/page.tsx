@@ -406,7 +406,7 @@ export default function ActiveJobPage() {
             Job Complete!
           </h1>
           <p className="text-[12px] font-medium mb-6" style={{ color: "var(--text-3)" }}>
-            Payment will be released after hirer confirms
+            Payment will be released after customer confirms
           </p>
 
           {/* Earnings breakdown */}
@@ -528,7 +528,7 @@ export default function ActiveJobPage() {
         </div>
       </div>
 
-      {/* OTP input — worker enters OTP received verbally from hirer */}
+      {/* OTP input — worker enters OTP received verbally from customer */}
       {status === "arrived" && (
         <div className="mx-5 mb-4 rounded-[16px] p-4" style={{ background: "var(--brand-tint)", border: "1px solid rgba(255,107,0,0.25)" }}>
           <p className="text-[9px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>
@@ -573,7 +573,7 @@ export default function ActiveJobPage() {
           )}
         </div>
 
-        {/* Hirer info */}
+        {/* Customer info */}
         <div className="flex items-center gap-3 rounded-[14px] p-3" style={{ background: "var(--bg-surface)" }}>
           <div className="w-10 h-10 rounded-full flex items-center justify-center text-[14px] font-black text-white shrink-0"
                style={{ background: "var(--gradient-cta)" }}>

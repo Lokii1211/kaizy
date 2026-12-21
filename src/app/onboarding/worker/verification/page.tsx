@@ -170,7 +170,7 @@ export default function WorkerVerificationOnboardingPage() {
           Verify your identity
         </h1>
         <p className="text-[12px] font-medium leading-relaxed mb-4" style={{ color: "var(--text-3)" }}>
-          Government ID upload ensures instant hirer safety clearance.
+          Government ID upload ensures instant customer safety clearance.
         </p>
 
         {/* ── Document Type Selector ── */}

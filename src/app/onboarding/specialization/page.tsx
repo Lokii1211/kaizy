@@ -261,14 +261,14 @@ function OnboardingContent() {
         {selectedServices.size > 0 && (
           <div className="flex items-center justify-between mb-3 px-1">
             <div>
-              <p className="text-[9px] font-bold uppercase tracking-widest" style={{ color: "var(--text-3)" }}>Avg. Rate for Hirers</p>
+              <p className="text-[9px] font-bold uppercase tracking-widest" style={{ color: "var(--text-3)" }}>Avg. Rate for Customers</p>
               <p className="text-[18px] font-black" style={{ color: "var(--brand)", fontFamily: "'JetBrains Mono', monospace" }}>
                 ₹{avgPrice}
               </p>
             </div>
             <div className="text-right">
               <p className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>{selectedServices.size} services</p>
-              <p className="text-[8px] font-medium" style={{ color: "var(--text-3)" }}>Hirers will see this rate</p>
+              <p className="text-[8px] font-medium" style={{ color: "var(--text-3)" }}>Customers will see this rate</p>
             </div>
           </div>
         )}

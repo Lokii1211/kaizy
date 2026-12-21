@@ -555,7 +555,7 @@ export default function WorkerRegisterPage() {
 
             <div>
               <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>
-                Short Bio (helps hirers trust you)
+                Short Bio (helps customers trust you)
               </label>
               <textarea
                 value={bio}

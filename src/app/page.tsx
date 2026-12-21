@@ -516,7 +516,7 @@ function HirerHomePage() {
           <div className="flex items-center gap-2">
             {!userType && !authLoading && (
               <Link
-                href="/login"
+                href="/login?role=hirer"
                 className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white active:scale-95 transition-transform"
                 style={{ background: "var(--brand)" }}
               >

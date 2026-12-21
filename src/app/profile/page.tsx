@@ -93,7 +93,7 @@ export default function HirerProfilePage() {
         <h2 className="text-[18px] font-black" style={{ color: "var(--text-1)" }}>{displayName}</h2>
         <p className="text-[11px]" style={{ color: "var(--text-3)" }}>{user?.phone || ""}</p>
         <span className="inline-block mt-1 text-[9px] font-bold px-2 py-0.5 rounded-full"
-              style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>Hirer</span>
+              style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>Customer</span>
       </div>
 
       {/* Profile Fields */}

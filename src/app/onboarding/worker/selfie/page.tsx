@@ -184,7 +184,7 @@ export default function WorkerSelfieOnboardingPage() {
           Your KaazyPassport starts here
         </h1>
         <p className="text-[12px] font-medium leading-relaxed mb-6" style={{ color: "var(--text-3)" }}>
-          A verified live selfie establishes hirer trust and enables high-value dispatch orders.
+          A verified live selfie establishes customer trust and enables high-value dispatch orders.
         </p>
 
         {/* ── Circular 200px Viewfinder ── */}

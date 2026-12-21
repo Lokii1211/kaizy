@@ -112,6 +112,35 @@ export async function POST(req: NextRequest) {
       user = data;
     }
 
+    // Role-specific signup fields (best-effort; never block account creation)
+    try {
+      if (userType === 'worker') {
+        const skills = Array.isArray(body.skills)
+          ? body.skills.filter((s: unknown) => typeof s === 'string').slice(0, 6)
+          : [];
+        if (skills.length > 0) {
+          await supabase.from('worker_profiles').upsert({
+            id: user.id,
+            trade_primary: skills[0],
+            experience_years: Math.min(Math.max(parseInt(body.experienceYears) || 0, 0), 60),
+            is_online: false,
+            is_available: false, // goes live after onboarding/KYC
+            updated_at: new Date().toISOString(),
+          });
+        }
+      } else {
+        const addr = [body.address, body.city].filter((v: unknown) => typeof v === 'string' && v.trim()).join(', ').trim();
+        if (addr) {
+          await supabase.from('saved_locations').upsert(
+            { user_id: user.id, label: 'Home', address: addr, landmark: '', is_primary: true, is_default: true },
+            { onConflict: 'user_id,label' }
+          );
+        }
+      }
+    } catch (e) {
+      console.error('[signup] role profile save (non-blocking):', e);
+    }
+
     const role: 'worker' | 'hirer' = user.user_type === 'worker' ? 'worker' : 'hirer';
     const token = await generateJWT(user.id, e164Phone, role, email);
     const response = NextResponse.json({

@@ -13,7 +13,7 @@ const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
 // ============================================================
 // LIVE TRACKING v13.0 — Kaizy Digital Artisan
 // Leaflet maps (free, no token) · Supabase Realtime location
-// Worker GPS → tracking_sessions → Realtime → Hirer map
+// Worker GPS → tracking_sessions → Realtime → Customer map
 // Full flow: en_route → arrived → OTP → working → done → pay
 // ============================================================
 
@@ -428,7 +428,7 @@ function TrackingContent() {
           </div>
         </div>
 
-        {/* OTP — always visible so hirer can share with worker */}
+        {/* OTP — always visible so customer can share with worker */}
         {tracking?.otp && status !== "completed" && (
           <div className="mt-3 rounded-[14px] p-3 flex items-center justify-between"
             style={{ background: status === "arrived" ? "rgba(245,158,11,0.12)" : "var(--bg-surface)", border: status === "arrived" ? "1px solid rgba(245,158,11,0.3)" : "none" }}>

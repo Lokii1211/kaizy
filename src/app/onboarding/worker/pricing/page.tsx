@@ -168,7 +168,7 @@ export default function WorkerPricingOnboardingPage() {
           Set your prices
         </h1>
         <p className="text-[12px] font-medium leading-relaxed mb-6" style={{ color: "var(--text-3)" }}>
-          Hirers see these estimated rates before booking. You receive 100% of the agreed amount.
+          Customers see these estimated rates before booking. You receive 100% of the agreed amount.
         </p>
 
         {/* ── Dynamic Pricing Table ── */}

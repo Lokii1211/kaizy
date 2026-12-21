@@ -19,7 +19,7 @@ export default function TermsPage() {
 
         <section>
           <h2 className="text-[14px] font-bold mb-2" style={{ color: "var(--text-1)" }}>1. About Kaizy</h2>
-          <p>Kaizy is a technology platform that connects users (&quot;Hirers&quot;) with verified skilled workers (&quot;Workers&quot;) for home services including electrical, plumbing, carpentry, painting, cleaning, and mechanical work. Kaizy acts as an intermediary marketplace — we do not directly employ the workers.</p>
+          <p>Kaizy is a technology platform that connects users (&quot;Customers&quot;) with verified skilled workers (&quot;Workers&quot;) for home services including electrical, plumbing, carpentry, painting, cleaning, and mechanical work. Kaizy acts as an intermediary marketplace — we do not directly employ the workers.</p>
         </section>
 
         <section>
@@ -47,7 +47,7 @@ export default function TermsPage() {
           <ul className="list-disc pl-5 space-y-1">
             <li>Payment is made directly to the worker upon job completion</li>
             <li>Accepted payment methods: Cash, UPI, or other agreed method</li>
-            <li>Kaizy does not currently charge a platform fee to hirers</li>
+            <li>Kaizy does not currently charge a platform fee to customers</li>
             <li>Referral rewards and incentive bonuses are credited as per the published reward schedule</li>
             <li>Workers receive same-day payment for completed jobs</li>
           </ul>
@@ -68,7 +68,7 @@ export default function TermsPage() {
         <section>
           <h2 className="text-[14px] font-bold mb-2" style={{ color: "var(--text-1)" }}>6. Ratings & Reviews</h2>
           <ul className="list-disc pl-5 space-y-1">
-            <li>Both hirers and workers can rate each other (1-5 stars)</li>
+            <li>Both customers and workers can rate each other (1-5 stars)</li>
             <li>Reviews must be honest and based on actual experience</li>
             <li>Kaizy reserves the right to remove abusive or fraudulent reviews</li>
             <li>Consistently low-rated workers may be deactivated</li>
@@ -78,7 +78,7 @@ export default function TermsPage() {
         <section>
           <h2 className="text-[14px] font-bold mb-2" style={{ color: "var(--text-1)" }}>7. Cancellation & Refund</h2>
           <ul className="list-disc pl-5 space-y-1">
-            <li>Hirers can cancel before worker arrival at no charge</li>
+            <li>Customers can cancel before worker arrival at no charge</li>
             <li>Cancellation after work has started requires mutual agreement</li>
             <li>Disputes about quality or pricing can be raised through the in-app dispute center</li>
             <li>Kaizy will mediate disputes but final resolution depends on the parties involved</li>
@@ -88,7 +88,7 @@ export default function TermsPage() {
         <section>
           <h2 className="text-[14px] font-bold mb-2" style={{ color: "var(--text-1)" }}>8. Safety & SOS</h2>
           <ul className="list-disc pl-5 space-y-1">
-            <li>Both hirers and workers can trigger an SOS emergency alert</li>
+            <li>Both customers and workers can trigger an SOS emergency alert</li>
             <li>SOS shares your live location with emergency contacts and local authorities</li>
             <li>False SOS triggers may result in account suspension</li>
             <li>Kaizy is not an emergency service — always call 112 for life-threatening emergencies</li>
@@ -110,7 +110,7 @@ export default function TermsPage() {
           <h2 className="text-[14px] font-bold mb-2" style={{ color: "var(--text-1)" }}>10. Prohibited Activities</h2>
           <ul className="list-disc pl-5 space-y-1">
             <li>Using the platform for illegal activities</li>
-            <li>Harassing workers, hirers, or support staff</li>
+            <li>Harassing workers, customers, or support staff</li>
             <li>Creating fake accounts or fake reviews</li>
             <li>Attempting to bypass the platform for direct bookings</li>
             <li>Sharing inappropriate content in chat</li>
@@ -119,14 +119,14 @@ export default function TermsPage() {
 
         <section>
           <h2 className="text-[14px] font-bold mb-2" style={{ color: "var(--text-1)" }}>11. Limitation of Liability</h2>
-          <p>Kaizy acts as a marketplace connecting hirers and workers. We are not liable for:</p>
+          <p>Kaizy acts as a marketplace connecting customers and workers. We are not liable for:</p>
           <ul className="list-disc pl-5 mt-2 space-y-1">
             <li>Quality of work performed by workers</li>
             <li>Damage to property during service</li>
             <li>Personal injury during service</li>
-            <li>Disputes between hirers and workers</li>
+            <li>Disputes between customers and workers</li>
           </ul>
-          <p className="mt-2">We recommend hirers ensure their property insurance covers third-party work.</p>
+          <p className="mt-2">We recommend customers ensure their property insurance covers third-party work.</p>
         </section>
 
         <section>

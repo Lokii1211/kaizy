@@ -217,7 +217,7 @@ export default function WorkerActiveJobPage() {
             const heading = pos.coords.heading || 0;
             setWorkerGps({ lat, lng });
 
-            // Push to worker_locations table for hirer live map
+            // Push to worker_locations table for customer live map
             await supabase.from("worker_locations").insert({
               booking_id: bookingId,
               worker_id: booking.worker_id,
@@ -1089,7 +1089,7 @@ export default function WorkerActiveJobPage() {
             className="w-full py-4 rounded-[18px] text-[15px] font-black text-white active:scale-98 disabled:opacity-40 transition-all shadow-xl flex items-center justify-center gap-2"
             style={{ background: "var(--brand)" }}
           >
-            {submittingQuote ? "Sending Diagnosis..." : "Send Quote to Hirer →"}
+            {submittingQuote ? "Sending Diagnosis..." : "Send Quote to Customer →"}
           </button>
         </div>
       )}

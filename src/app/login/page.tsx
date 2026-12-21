@@ -11,13 +11,30 @@ import { useTheme } from "@/stores/ThemeStore";
 // ============================================================
 
 type Mode = "login" | "signup" | "forgot";
+type Role = "worker" | "hirer"; // internal 'hirer' = Customer (label only changed)
+
+const WORKER_SKILLS = [
+  { key: "electrician", icon: "⚡", name: "Electrician" },
+  { key: "plumber", icon: "🔧", name: "Plumber" },
+  { key: "mechanic", icon: "🚗", name: "Mechanic" },
+  { key: "ac_repair", icon: "❄️", name: "AC Repair" },
+  { key: "carpenter", icon: "🪚", name: "Carpenter" },
+  { key: "painter", icon: "🎨", name: "Painter" },
+];
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isDark } = useTheme();
-  const [mode, setMode] = useState<Mode>("login");
-  const [userType, setUserType] = useState<"worker" | "hirer">("worker");
+  const roleParam = searchParams.get("role");
+  const initialRole: Role = roleParam === "worker" ? "worker" : "hirer";
+  const [mode, setMode] = useState<Mode>(searchParams.get("mode") === "signup" ? "signup" : "login");
+  const [userType, setUserType] = useState<Role>(initialRole);
+  const [city, setCity] = useState("");
+  const [address, setAddress] = useState("");
+  const [skills, setSkills] = useState<string[]>([]);
+  const [serviceArea, setServiceArea] = useState("");
+  const [experienceYears, setExperienceYears] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -63,7 +80,12 @@ function LoginContent() {
         mode === "login"
           ? { email: email.trim(), password }
           : mode === "signup"
-            ? { name: name.trim(), email: email.trim(), phone, password, userType }
+            ? {
+                name: name.trim(), email: email.trim(), phone, password, userType,
+                ...(userType === "hirer"
+                  ? { city: city.trim(), address: address.trim() }
+                  : { skills, serviceArea: serviceArea.trim(), experienceYears: parseInt(experienceYears) || 0 }),
+              }
             : { email: email.trim() };
       const res = await fetch(endpoint, {
         method: "POST",
@@ -76,9 +98,11 @@ function LoginContent() {
         const dest =
           redirect && redirect.startsWith("/")
             ? redirect
-            : data.userType === "worker"
-              ? "/dashboard/worker"
-              : "/dashboard/hirer";
+            : mode === "signup" && data.userType === "worker"
+              ? "/register/worker"
+              : data.userType === "worker"
+                ? "/dashboard/worker"
+                : "/dashboard/hirer";
         router.push(dest);
         router.refresh();
       } else {
@@ -109,10 +133,14 @@ function LoginContent() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/kaizy-logo.png" alt="Kaizy" className="w-16 h-16 rounded-[18px] mb-3 shadow-xl relative z-10" />
         <h1 className="text-[26px] font-black text-white leading-tight tracking-tight text-center relative z-10" style={{ fontFamily: "'Epilogue', sans-serif" }}>
-          {mode === "signup" ? "Create your account" : mode === "forgot" ? "Forgot password" : "Welcome to Kaizy"}
+          {mode === "forgot"
+            ? "Forgot password"
+            : userType === "worker"
+              ? mode === "signup" ? "Join Kaizy as a Worker" : "Worker log in"
+              : mode === "signup" ? "Create Customer account" : "Customer log in"}
         </h1>
         <p className="text-[12px] font-semibold mt-1 text-white/80 text-center relative z-10">
-          India&apos;s Workforce OS · Instant On-Demand Dispatch
+          {userType === "worker" ? "Get jobs near you · Earn with Kaizy" : "Book verified workers near you"}
         </p>
         <div className="flex items-center justify-center gap-2 mt-4 relative z-10 flex-wrap">
           {["⚡ Instant Dispatch", "🛡️ Verified KYC", "🔐 Email + Password"].map(t => (
@@ -146,13 +174,13 @@ function LoginContent() {
           </div>
         )}
 
-        {mode === "signup" && (
+        {mode !== "forgot" && (
           <>
-            <p className={labelCls} style={{ color: "var(--text-3)" }}>I am registering as:</p>
+            <p className={labelCls} style={{ color: "var(--text-3)" }}>{mode === "signup" ? "I am registering as:" : "I am logging in as:"}</p>
             <div className="grid grid-cols-2 gap-3 mb-5">
               {([
+                { key: "hirer" as const, icon: "🏠", title: "Customer", sub: "Book a worker" },
                 { key: "worker" as const, icon: "👷", title: "Worker", sub: "Find jobs near me" },
-                { key: "hirer" as const, icon: "🏠", title: "Home Owner", sub: "Hire a worker" },
               ]).map(r => (
                 <button
                   key={r.key}
@@ -170,7 +198,11 @@ function LoginContent() {
                 </button>
               ))}
             </div>
+          </>
+        )}
 
+        {mode === "signup" && (
+          <>
             <label className={labelCls} style={{ color: "var(--text-3)" }}>Full name</label>
             <input
               type="text"
@@ -197,6 +229,49 @@ function LoginContent() {
               />
               {phoneOk && <span className="pr-4 text-green-500 font-bold">✓</span>}
             </div>
+
+            {userType === "hirer" ? (
+              <>
+                <label className={labelCls} style={{ color: "var(--text-3)" }}>City (optional)</label>
+                <input type="text" value={city} onChange={e => setCity(e.target.value)}
+                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
+                  style={inputStyle} placeholder="e.g. Coimbatore" autoComplete="address-level2" />
+                <label className={labelCls} style={{ color: "var(--text-3)" }}>Home address (optional)</label>
+                <input type="text" value={address} onChange={e => setAddress(e.target.value)}
+                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
+                  style={inputStyle} placeholder="House / street / area" autoComplete="street-address" />
+              </>
+            ) : (
+              <>
+                <label className={labelCls} style={{ color: "var(--text-3)" }}>Your skills (pick at least one)</label>
+                <div className="grid grid-cols-3 gap-2 mb-4">
+                  {WORKER_SKILLS.map(s => (
+                    <button key={s.key} type="button"
+                      onClick={() => setSkills(prev => prev.includes(s.key) ? prev.filter(k => k !== s.key) : [...prev, s.key])}
+                      className="rounded-[14px] py-2.5 text-[11px] font-extrabold active:scale-[0.97] transition-all"
+                      style={{
+                        background: skills.includes(s.key) ? "rgba(255,107,0,0.12)" : "var(--bg-surface)",
+                        border: `2px solid ${skills.includes(s.key) ? "var(--brand)" : "transparent"}`,
+                        color: "var(--text-1)",
+                      }}>
+                      {s.icon} {s.name}
+                    </button>
+                  ))}
+                </div>
+                <label className={labelCls} style={{ color: "var(--text-3)" }}>Service area / city</label>
+                <input type="text" value={serviceArea} onChange={e => { setServiceArea(e.target.value); setError(""); }}
+                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
+                  style={inputStyle} placeholder="e.g. Kovaipudur, Coimbatore" />
+                <label className={labelCls} style={{ color: "var(--text-3)" }}>Experience (years)</label>
+                <input type="text" inputMode="numeric" value={experienceYears}
+                  onChange={e => setExperienceYears(e.target.value.replace(/\D/g, "").slice(0, 2))}
+                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-2"
+                  style={inputStyle} placeholder="e.g. 5" />
+                <p className="text-[10px] font-medium mb-4" style={{ color: "var(--text-3)" }}>
+                  After sign up: set your prices, availability and UPI for payments. ID/KYC verification is completed in onboarding before you go live.
+                </p>
+              </>
+            )}
           </>
         )}
 
@@ -284,9 +359,9 @@ function LoginContent() {
           {loading
             ? "Please wait..."
             : mode === "login"
-              ? "Log in →"
+              ? userType === "worker" ? "Worker log in →" : "Customer log in →"
               : mode === "signup"
-                ? "Create account →"
+                ? userType === "worker" ? "Create Worker account →" : "Create Customer account →"
                 : "Reset password"}
         </button>
 
