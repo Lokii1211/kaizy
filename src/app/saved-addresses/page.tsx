@@ -150,7 +150,7 @@ export default function SavedAddressesPage() {
   };
 
   // Navigate to booking with address pre-filled
-  const useForBooking = (addr: SavedAddress) => {
+  const handleUseForBooking = (addr: SavedAddress) => {
     const params = new URLSearchParams({
       address: addr.address,
       ...(addr.lat ? { lat: addr.lat.toString() } : {}),
@@ -287,7 +287,7 @@ export default function SavedAddressesPage() {
                   </p>
                 )}
                 <div className="flex gap-3 mt-2">
-                  <button onClick={() => useForBooking(addr)}
+                  <button onClick={() => handleUseForBooking(addr)}
                           className="text-[10px] font-bold" style={{ color: "var(--brand)" }}>
                     Use for Booking
                   </button>
@@ -303,7 +303,7 @@ export default function SavedAddressesPage() {
                   </button>
                 </div>
               </div>
-              <button onClick={() => useForBooking(addr)}
+              <button onClick={() => handleUseForBooking(addr)}
                       aria-label="Use for booking"
                       className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
                       style={{ background: "var(--brand)" }}>

@@ -52,9 +52,6 @@ export default function HirerDashboard() {
     if (userType === 'worker') router.replace('/dashboard/worker');
   }, [userType, router]);
 
-  if (userType === 'worker') {
-    return <LoadingShell />;
-  }
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [onlineCount, setOnlineCount] = useState(0);
@@ -107,6 +104,8 @@ export default function HirerDashboard() {
 
   const activeBookings = bookings.filter(b => ["pending", "accepted", "en_route", "in_progress"].includes(b.status));
   const recentBookings = bookings.filter(b => b.status === "completed").slice(0, 3);
+
+  if (userType === 'worker') return <LoadingShell />;
 
   return (
     <PullToRefresh onRefresh={loadDashboardData}>

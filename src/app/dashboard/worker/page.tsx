@@ -65,9 +65,6 @@ export default function WorkerDashboardPage() {
     if (userType === "hirer") router.replace("/dashboard/hirer");
   }, [userType, router]);
 
-  if (userType === "hirer") {
-    return <LoadingShell />;
-  }
 
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -492,6 +489,8 @@ export default function WorkerDashboardPage() {
   if (loading) {
     return <LoadingShell />;
   }
+
+  if (userType === "hirer") return <LoadingShell />;
 
   return (
     <div className="min-h-screen pb-28 select-none" style={{ background: "var(--bg-app)" }}>
