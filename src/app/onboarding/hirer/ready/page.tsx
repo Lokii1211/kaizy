@@ -37,69 +37,24 @@ export default function HirerReadyOnboardingPage() {
   const { isDark } = useTheme();
   const { user, login } = useAuth();
 
-  const [onlineCount, setOnlineCount] = useState(8);
+  const [onlineCount, setOnlineCount] = useState<number | null>(null);
   const [workers, setWorkers] = useState<NearbyWorker[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     const fetchOnlineWorkers = async () => {
       try {
-        let lat = 11.0168;
-        let lng = 76.9558;
-
-        try {
-          const savedLoc = localStorage.getItem("kaizy_saved_address");
-          if (savedLoc) {
-            const parsed = JSON.parse(savedLoc);
-            if (parsed.lat && parsed.lng) {
-              lat = parsed.lat;
-              lng = parsed.lng;
-            }
-          }
-        } catch {}
-
-        const res = await fetch(`/api/workers/nearby?lat=${lat}&lng=${lng}&radius=15&limit=3`);
+        const saved = JSON.parse(localStorage.getItem("kaizy_saved_address") || "null");
+        if (saved?.lat == null || saved?.lng == null) return;
+        const params = new URLSearchParams({ lat: String(saved.lat), lng: String(saved.lng), radius: "15", limit: "3" });
+        const res = await fetch("/api/workers/nearby?" + params);
         const json = await res.json();
-
-        if (json.success && json.data) {
-          const fetchedCount = json.data.totalOnline || json.data.workers?.length || 8;
-          setOnlineCount(Math.max(fetchedCount, 3));
-
-          if (json.data.workers && json.data.workers.length > 0) {
-            setWorkers(
-              json.data.workers.slice(0, 3).map((w: {
-                id: string;
-                name: string;
-                trade: string;
-                rating: number;
-                distance: number;
-                rate: number;
-                verified: boolean;
-              }) => ({
-                id: w.id,
-                name: w.name,
-                trade: w.trade,
-                rating: w.rating || 4.8,
-                distance: w.distance || 1.8,
-                rate: w.rate || 199,
-                verified: w.verified ?? true,
-              }))
-            );
-          } else {
-            // Fallback default sample workers
-            setWorkers([
-              { id: "w1", name: "Murugan K.", trade: "electrician", rating: 4.9, distance: 1.2, rate: 199, verified: true },
-              { id: "w2", name: "Suresh Kumar", trade: "plumber", rating: 4.8, distance: 2.1, rate: 249, verified: true },
-              { id: "w3", name: "Ramesh P.", trade: "mechanic", rating: 4.7, distance: 2.5, rate: 180, verified: true },
-            ]);
-          }
+        if (json.success && Array.isArray(json.data?.workers)) {
+          setOnlineCount(json.data.total);
+          setWorkers(json.data.workers.slice(0, 3));
         }
       } catch {
-        setWorkers([
-          { id: "w1", name: "Murugan K.", trade: "electrician", rating: 4.9, distance: 1.2, rate: 199, verified: true },
-          { id: "w2", name: "Suresh Kumar", trade: "plumber", rating: 4.8, distance: 2.1, rate: 249, verified: true },
-          { id: "w3", name: "Ramesh P.", trade: "mechanic", rating: 4.7, distance: 2.5, rate: 180, verified: true },
-        ]);
+        setOnlineCount(null);
       }
     };
 
@@ -178,13 +133,14 @@ export default function HirerReadyOnboardingPage() {
         >
           <div className="w-3 h-3 rounded-full online-dot shrink-0" style={{ background: "var(--success)" }} />
           <p className="text-[12px] font-extrabold leading-snug" style={{ color: isDark ? "#4ADE80" : "#15803D" }}>
-            <span className="text-[15px] font-black">{onlineCount} verified workers</span> are online in your area right now!
+            {onlineCount === null ? "Check nearby availability when you start a booking." :
+              `${onlineCount} nearby worker${onlineCount === 1 ? "" : "s"} online`}
           </p>
         </div>
 
         {/* ── Preview of 3 Nearest Workers (Non-interactive) ── */}
         <p className="text-[10px] font-black uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-          Nearest Captains Ready for Dispatch:
+          {workers.length > 0 && "Nearby captains"}
         </p>
 
         <div className="space-y-2.5">

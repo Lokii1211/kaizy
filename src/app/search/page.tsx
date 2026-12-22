@@ -55,6 +55,7 @@ function SearchContent() {
   const [isVoiceListening, setIsVoiceListening] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
 
+  const [notice, setNotice] = useState("");
   // Only search when trade or search term is active
   useEffect(() => {
     if (selectedTrade === "all" && !search.trim()) {
@@ -62,26 +63,37 @@ function SearchContent() {
       setHasSearched(false);
       return;
     }
+    let active = true;
+    setNotice("");
     setHasSearched(true);
     setLoading(true);
 
     const fetchWorkers = async () => {
       try {
-        const coords = await new Promise<{ lat: number; lng: number }>((resolve) => {
+        const coords = await new Promise<{ lat: number; lng: number } | null>((resolve) => {
           if (navigator.geolocation) {
             navigator.geolocation.getCurrentPosition(
               (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-              () => resolve({ lat: 11.0168, lng: 76.9558 }),
+              () => resolve(null),
               { timeout: 5000 }
             );
-          } else resolve({ lat: 11.0168, lng: 76.9558 });
+          } else resolve(null);
         });
 
+        if (!active) return;
+        if (!coords) {
+          setNotice("Enable location access and search again.");
+          setWorkers([]);
+          setLoading(false);
+          return;
+        }
         const tradeParam = selectedTrade !== "all" ? selectedTrade : "";
         const res = await fetch(`/api/workers/nearby?trade=${tradeParam}&lat=${coords.lat}&lng=${coords.lng}&radius=15&limit=20`);
         const json = await res.json();
 
-        if (json.success && json.data?.workers?.length > 0) {
+        if (!active) return;
+        if (!json.success) throw Error();
+        if (json.data?.workers?.length > 0) {
           const mapped: Worker[] = json.data.workers.map((w: {
             id: string; name: string; trade: string; rating: number;
             totalJobs: number; distance: number; rate: number; eta: number;
@@ -93,10 +105,11 @@ function SearchContent() {
           }));
           setWorkers(mapped);
         } else setWorkers([]);
-      } catch { setWorkers([]); }
+      } catch { if (!active) return; setWorkers([]); setNotice("Search unavailable. Please retry."); }
       setLoading(false);
     };
     fetchWorkers();
+    return () => { active = false; };
   }, [selectedTrade, search]);
 
   let filtered = workers.filter(w => {
@@ -292,7 +305,7 @@ function SearchContent() {
           {/* Count */}
           <div className="px-4 mb-2">
             <p className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>
-              {loading ? "Searching nearby..." : `${filtered.length} workers found`}
+              {loading ? "Searching nearby..." : notice ? "Search paused" : `${filtered.length} workers found`}
             </p>
           </div>
 
@@ -306,9 +319,9 @@ function SearchContent() {
             {!loading && filtered.length === 0 && (
               <div className="py-10 text-center">
                 <span className="text-[48px] block mb-3">😕</span>
-                <p className="text-[15px] font-black mb-1" style={{ color: "var(--text-1)" }}>No workers found nearby</p>
+                <p className="text-[15px] font-black mb-1" style={{ color: "var(--text-1)" }}>{notice || "No workers found nearby"}</p>
                 <p className="text-[12px] font-medium mb-5" style={{ color: "var(--text-3)" }}>
-                  Try a different service or expand your area
+                  {!notice && "Try a different service or expand your area"}
                 </p>
                 <div className="grid grid-cols-2 gap-2 max-w-xs mx-auto mb-4">
                   {services.slice(0, 4).map(s => (

@@ -71,16 +71,16 @@ export default function HirerDashboard() {
     const fetchOnlineCount = fetch("/api/workers/toggle").then(r => r.json()).then(j => {
       if (j.success) setOnlineCount(j.data.onlineCount);
     }).catch(() => setOnlineCount(0));
-    const fetchEta = fetch("/api/workers/nearby?limit=1").then(r => r.json()).then(j => {
-      setNearestEta(j.success && j.data?.workers?.length > 0 ? j.data.workers[0].eta : null);
-    }).catch(() => setNearestEta(null));
-
-    await Promise.all([fetchBookings(), fetchOnlineCount, fetchEta]);
+    await Promise.all([fetchBookings(), fetchOnlineCount]);
   }, []);
 
   useEffect(() => {
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition((pos) => {
+        fetch(`/api/workers/nearby?limit=1&lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`)
+          .then(r => r.json())
+          .then(j => setNearestEta(j.data?.workers?.[0]?.eta ?? null))
+          .catch(() => setNearestEta(null));
         fetch(
           `https://nominatim.openstreetmap.org/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&zoom=14`,
           { headers: { "Accept-Language": "en", "User-Agent": "Kaizy-App/1.0" } }

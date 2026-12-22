@@ -115,3 +115,32 @@ test('status notification follows a successful save', async () => {
   assert.equal(result.status,200);
   assert.ok(result.events.indexOf('notify') > result.events.indexOf('update'));
 });
+
+async function nearby(query, data = [], error = null) {
+  const route = load('src/app/api/workers/nearby/route.ts', {
+    'next/server': { NextResponse: Response },
+    '@/lib/supabase': { getSupabase: () => ({ rpc: async () => ({ data, error }) }) },
+  });
+  return route.GET({url:'https://example.org/api/workers/nearby?' + query});
+}
+for (const query of ['','lat=&lng=78','lat=91&lng=80','lat=10&lng=181','lat=12abc&lng=78','lat=10&lng=78&radius=-1']) {
+  test('nearby rejects invalid query ' + query, async () => {
+    assert.equal((await nearby(query)).status,400);
+  });
+}
+test('nearby reports RPC failure separately from no workers', async () => {
+  assert.equal((await nearby('lat=13&lng=80',null,true)).status,503);
+  assert.equal((await nearby('lat=13&lng=80')).status,200);
+});
+test('nearby honors distance, limit, zero distance and verification level', async () => {
+  const worker = {id:'w',is_online:true,latitude:13,longitude:80,distance_km:0,verification_lvl:0};
+  const res = await nearby('lat=13&lng=80&limit=1&radius=15', [
+    {...worker,is_online:false}, {...worker,distance_km:16}, {...worker,latitude:null},
+    worker, {...worker,id:'w2',distance_km:1},
+  ]);
+  const {data} = await res.json();
+  assert.equal(data.total,2);
+  assert.equal(data.workers.length,1);
+  assert.equal(data.workers[0].distance,0);
+  assert.equal(data.workers[0].verified,false);
+});

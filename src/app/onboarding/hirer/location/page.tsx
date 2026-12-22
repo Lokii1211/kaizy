@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useTheme } from "@/stores/ThemeStore";
@@ -22,7 +22,8 @@ export default function HirerLocationOnboardingPage() {
   const router = useRouter();
   const { isDark } = useTheme();
 
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 11.0168, lng: 76.9558 }); // Default Coimbatore
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const revision = useRef(0);
   const [address, setAddress] = useState("");
   const [landmark, setLandmark] = useState("");
   const [isDetecting, setIsDetecting] = useState(true);
@@ -33,34 +34,38 @@ export default function HirerLocationOnboardingPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const reverseGeocode = useCallback(async (lat: number, lng: number) => {
+  const reverseGeocode = useCallback(async (lat: number, lng: number, request: number) => {
     try {
       const res = await fetch(
         `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
         { headers: { "Accept-Language": "en", "User-Agent": "Kaizy-App/1.0" } }
       );
       const data = await res.json();
-      if (data.display_name) {
+      if (request === revision.current && data.display_name) {
         setAddress(data.display_name);
       }
     } catch {
-      setAddress(`${lat.toFixed(4)}, ${lng.toFixed(4)}`);
+      if (request === revision.current) setAddress(`${lat.toFixed(4)}, ${lng.toFixed(4)}`);
     }
   }, []);
 
   const detectLocation = useCallback(() => {
+    const request = ++revision.current;
     setIsDetecting(true);
     setGpsPermissionDenied(false);
 
     if (typeof window !== "undefined" && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (request !== revision.current) return;
           const newCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
           setCoords(newCoords);
           setIsDetecting(false);
-          reverseGeocode(newCoords.lat, newCoords.lng);
+          setAddress(`${newCoords.lat.toFixed(4)}, ${newCoords.lng.toFixed(4)}`);
+          reverseGeocode(newCoords.lat, newCoords.lng, request);
         },
         (err) => {
+          if (request !== revision.current) return;
           console.warn("[GPS Error]", err.message);
           setGpsPermissionDenied(true);
           setIsDetecting(false);
@@ -108,6 +113,10 @@ export default function HirerLocationOnboardingPage() {
   };
 
   const handleSelectSearchResult = (result: AddressResult) => {
+    revision.current++;
+    setIsDetecting(false);
+    setGpsPermissionDenied(false);
+    setError("");
     setCoords({ lat: result.lat, lng: result.lng });
     setAddress(result.place_name);
     setSearchQuery("");
@@ -116,8 +125,8 @@ export default function HirerLocationOnboardingPage() {
 
   const handleContinue = async () => {
     const finalAddress = address.trim() || searchQuery.trim();
-    if (!finalAddress) {
-      setError("Please confirm your location or search your address");
+    if (!coords || !finalAddress || searchQuery.trim()) {
+      setError("Choose a search result or confirm your GPS location");
       return;
     }
 
@@ -210,6 +219,8 @@ export default function HirerLocationOnboardingPage() {
                 📍 Locating via GPS...
               </p>
             </div>
+          ) : !coords ? (
+            <p className="p-5">Search and select your address to preview the map.</p>
           ) : (
             <LiveMap
               center={coords}

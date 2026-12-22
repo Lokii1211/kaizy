@@ -56,36 +56,44 @@ export default function MarketplacePage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"distance" | "rating" | "price">("distance");
-  const [gpsLat, setGpsLat] = useState(11.0168);
-  const [gpsLng, setGpsLng] = useState(76.9558);
+  const [coords, setCoords] = useState<GeolocationCoordinates | null>(null);
+  const [notice, setNotice] = useState("");
 
-  // Get GPS on mount
   useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => { setGpsLat(pos.coords.latitude); setGpsLng(pos.coords.longitude); },
-        () => {}, { enableHighAccuracy: true, timeout: 5000 }
-      );
-    }
+    const denied = () => {
+      setNotice("Enable location access and reload to find workers nearby.");
+      setLoading(false);
+    };
+    if (!navigator.geolocation) return denied();
+    navigator.geolocation.getCurrentPosition(pos => setCoords(pos.coords), denied, { timeout: 10000 });
   }, []);
 
-  const fetchWorkers = async (trade?: string) => {
+  useEffect(() => {
+    if (!coords) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      trade: categories[activeCategory].key, lat: String(coords.latitude), lng: String(coords.longitude),
+      radius: "15", limit: "20",
+    });
     setLoading(true);
-    try {
-      const url = `/api/workers/nearby?trade=${trade || ''}&lat=${gpsLat}&lng=${gpsLng}&radius=15&limit=20`;
-      const res = await fetch(url);
-      const json = await res.json();
-      if (json.success && json.data?.workers) setWorkers(json.data.workers);
-    } catch (e) { console.error("[marketplace]", e); }
-    finally { setLoading(false); }
-  };
+    setNotice("");
+    fetch('/api/workers/nearby?' + params, { signal: controller.signal })
+      .then(res => res.json())
+      .then(json => {
+        if (!json.success || !Array.isArray(json.data?.workers)) throw Error();
+        if (!controller.signal.aborted) setWorkers(json.data.workers);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setWorkers([]);
+          setNotice("Nearby search is unavailable. Please try again.");
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [coords, activeCategory]);
 
-  useEffect(() => { fetchWorkers(); }, [gpsLat, gpsLng]);
-
-  const handleCategoryClick = (i: number) => {
-    setActiveCategory(i);
-    fetchWorkers(categories[i].key);
-  };
+  const handleCategoryClick = setActiveCategory;
 
   // Filter by search query
   const filtered = workers.filter(w =>
@@ -163,8 +171,8 @@ export default function MarketplacePage() {
         {!loading && sorted.length === 0 && (
           <div className="text-center py-12 rounded-[18px]" style={{ background: "var(--bg-card)" }}>
             <p className="text-[36px] mb-2">🔍</p>
-            <p className="text-[14px] font-bold tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>No workers found</p>
-            <p className="text-[10px] mt-1 font-medium" style={{ color: "var(--text-3)" }}>Try a different category</p>
+            <p className="text-[14px] font-bold tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>{notice || "No workers found"}</p>
+            <p className="text-[10px] mt-1 font-medium" style={{ color: "var(--text-3)" }}>{!notice && "Try a different category"}</p>
           </div>
         )}
 

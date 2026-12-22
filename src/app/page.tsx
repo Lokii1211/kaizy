@@ -111,8 +111,7 @@ function HirerHomePage() {
   // ── 1. REAL GPS LOCATION & REVERSE GEOCODING ──
   useEffect(() => {
     if (typeof window === "undefined" || !navigator.geolocation) {
-      setLocation({ lat: 11.0168, lng: 76.9558 });
-      setLocationName("Coimbatore");
+      setLocationName("Enable location access"); setLoadingWorkers(false); setWorkersUnavailable(true);
       return;
     }
 
@@ -154,8 +153,7 @@ function HirerHomePage() {
         }
       },
       () => {
-        setLocation({ lat: 11.0168, lng: 76.9558 });
-        setLocationName("Set your location");
+        setLocationName("Enable location access"); setLoadingWorkers(false); setWorkersUnavailable(true);
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -690,10 +688,10 @@ function HirerHomePage() {
           <div className="mx-4 p-4 rounded-[20px] bg-white/5 border border-white/10 text-center anim-fade">
             <span className="text-[28px] mb-1 block">🛠️</span>
             <h3 className="text-[14px] font-black text-white">
-              Live worker data isn&apos;t available right now
+              {location ? "Live worker data is unavailable" : "Location access needed"}
             </h3>
             <p className="text-[11px] font-medium text-white/60 mt-0.5 mb-3">
-              You can still browse services, or try again in a moment.
+              {location ? "Please try again in a moment." : "Enable location access in your browser, then retry."}
             </p>
             <div className="flex items-center justify-center gap-2">
               <Link
@@ -704,7 +702,7 @@ function HirerHomePage() {
               </Link>
               <button
                 type="button"
-                onClick={fetchNearbyWorkers}
+                onClick={() => location ? fetchNearbyWorkers() : window.location.reload()}
                 className="px-5 py-2.5 rounded-full bg-white/10 text-white text-[12px] font-black active:scale-95 transition-all"
               >
                 Try again

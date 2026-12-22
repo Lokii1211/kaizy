@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
-import { TRADES, TradeDef } from "../trade/page";
+import { TRADES, type TradeDef } from "../trade/trades";
 
 // ============================================================
 // WORKER ONBOARDING — SCREEN 3: DYNAMIC PRICING TABLE
