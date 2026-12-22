@@ -1,0 +1,117 @@
+// Run with node --test tests/dispatch-checkout.test.mjs. No credentials or external calls.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import crypto from 'node:crypto';
+
+function load(path, modules, fetch = async () => { throw Error('Unexpected network access'); }) {
+  const source = readFileSync(path, 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  });
+  const exports = {};
+  Function('exports', 'require', 'fetch', 'process', outputText)(exports, name => {
+    assert.ok(name in modules, name);
+    return modules[name];
+  }, fetch, { env: {} });
+  return exports;
+}
+
+const payment = { id: 'pay_1', order_id: 'order_1', status: 'captured', captured: true,
+  amount: 12000, currency: 'INR', amount_refunded: 0 };
+for (const change of [{}, { captured: false }, { amount: 11999 }, { amount_refunded: 100 }, { order_id: 'other' }, {currency:'USD'}]) {
+  test('capture check ' + JSON.stringify(change), async () => {
+    const api = load('src/lib/razorpay.ts', { crypto }, async () => Response.json({ ...payment, ...change }));
+    assert.equal(await api.hasCapturedPayment('pay_1', 'order_1', 120), !Object.keys(change).length);
+  });
+}
+
+async function run(path, options = {}) {
+  const events = [];
+  const booking = { id: 'b', hirer_id: 'h', worker_id: 'w', status: 'completed', total_amount: 120,
+    payment_status: 'order_created', razorpay_order_id: 'order_1', ...options.booking };
+  const db = {
+    rpc: async () => ({ data: options.nearby ?? [], error: options.lookupError }),
+    from(table) {
+      events.push(table);
+      return {
+        eq(key, value) { if (this.writing) events.push([key, value]); return this; },
+        is() { return this; }, select() { return this; },
+        insert() { return table === 'jobs' ? this : { error: options.insertError }; },
+        update() { this.writing = true; events.push('update'); return this; },
+        single() { return { data: table === 'jobs' ? { id: 'job' } : booking }; },
+        maybeSingle() { return this.writing ? { data: options.stale ? null : booking, error: options.saveError } : {}; }
+      };
+    }
+  };
+  const unavailable = () => Response.json({success:false}, {status:503});
+  const notify = async () => events.push('notify');
+  const route = load('src/app/api/' + path + '/route.ts', {
+    'next/server': { NextResponse: Response },
+    '@/lib/api-errors': { dbUnavailableIfUnconfigured: () => null, serviceUnavailable: unavailable, dbErrorResponse: unavailable },
+    '@/lib/supabase': { getSupabase: () => db, supabaseAdmin: db },
+    '@/lib/auth': { getUserFromRequest: async () => ({sub:'h'}) },
+    '@/lib/push-server': { createNotification: notify, sendPushNotification: notify },
+    '@/lib/whatsapp': { sendWhatsAppNotification: notify },
+    '@/lib/razorpay': { getRazorpayMode: () => options.mode || 'live', isDummyOrderId: () => options.mode === 'dummy',
+      createEscrowOrder: async () => ({orderId:'order_2'}), verifyPaymentSignature: () => true,
+      hasCapturedPayment: async () => !options.pending },
+  });
+  const res = await (route.POST || route.PUT)({json:async () => ({bookingId:'b', orderId:'order_1',
+    paymentId:'pay_1', signature:'mock', lat:0, lng:0, status:'confirmed', ...options.body})});
+  return {status:res.status, body:await res.json(), events};
+}
+
+for (const path of ['payments/create-order','payments/verify','dispatch/status']) {
+  for (const [option, status] of [['stale',409], ['saveError',503]]) {
+    test(path + ' ' + option, async () => {
+      const result = await run(path, {[option]:true});
+      assert.equal(result.status,status);
+      assert.equal(result.body.success,false);
+      assert.ok(!result.events.includes('notify') && !result.events.includes('earnings'));
+    });
+  }
+}
+for (const mode of ['dummy','test','live']) {
+  test(mode + ' earnings and notifications', async () => {
+    const result = await run('payments/verify',{mode});
+    assert.equal(result.status,200);
+    assert.equal(result.events.includes('earnings'),mode === 'live');
+    assert.equal(result.events.includes('notify'),mode === 'live');
+    assert.ok(result.events.some(e => e[0] === 'payment_status' && e[1] === 'order_created'));
+  });
+}
+test('pending capture does not update booking', async () => {
+  const result = await run('payments/verify',{pending:true});
+  assert.equal(result.status,409);
+  assert.ok(!result.events.includes('update'));
+});
+test('invalid coordinates stop before database access', async () => {
+  const result = await run('dispatch/sos',{body:{lat:null}});
+  assert.equal(result.status,400);
+  assert.deepEqual(result.events,[]);
+});
+test('no local worker does not trigger unrestricted fallback', async () => {
+  const result = await run('dispatch/sos',{nearby:[{id:'w',distance_km:16}]});
+  assert.equal(result.body.status,'no_workers');
+  assert.ok(!result.events.includes('worker_profiles'));
+});
+for (const option of ['lookupError','insertError']) {
+  test('SOS ' + option, async () => {
+    const result = await run('dispatch/sos',{[option]:true,nearby:[{id:'w',distance_km:0}]});
+    assert.equal(result.status,503);
+    assert.ok(!result.events.includes('notify'));
+    if(option === 'insertError') assert.ok(result.events.includes('job_alerts'));
+  });
+}
+test('confirmation requires a completed booking', async () => {
+  const result = await run('dispatch/status',{booking:{status:'working'}});
+  assert.equal(result.status,409);
+  assert.ok(!result.events.includes('update'));
+});
+test('status notification follows a successful save', async () => {
+  const result = await run('dispatch/status');
+  assert.equal(result.status,200);
+  assert.ok(result.events.indexOf('notify') > result.events.indexOf('update'));
+});

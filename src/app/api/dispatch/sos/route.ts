@@ -41,9 +41,9 @@ export async function POST(req: NextRequest) {
     } = body;
 
     // 1. Validate request
-    if (lat === undefined || lng === undefined) {
+    if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
       return NextResponse.json(
-        { success: false, error: "Latitude and longitude are required" },
+        { success: false, error: "Valid latitude and longitude are required" },
         { status: 400 }
       );
     }
@@ -70,7 +70,30 @@ export async function POST(req: NextRequest) {
     const estimatedPrice = pricingData?.price_min ? Math.round(Number(pricingData.price_min) * 1.25) : 350;
     const expiresAt = new Date(Date.now() + 45000).toISOString();
 
-    // 4. Create Job Record
+    // 4. Find nearby online workers (radius 15km for SOS)
+    const { data: rpcWorkers, error: lookupError } = await supabase.rpc("get_nearby_workers", {
+      user_lat: lat,
+      user_lng: lng,
+      trade_filter: trade,
+      radius_km: 15,
+    });
+
+    if (lookupError || !Array.isArray(rpcWorkers)) return serviceUnavailable(SOS_FALLBACK);
+    type Candidate = { id: string; distance_km: number; starting_price?: number; is_online?: boolean };
+    let targetWorkers = (rpcWorkers as Candidate[]).filter(w =>
+      w?.id && w.is_online !== false && w.distance_km != null &&
+      Number.isFinite(Number(w.distance_km)) && Number(w.distance_km) >= 0 && Number(w.distance_km) <= 15
+    ).sort((a, b) => a.distance_km - b.distance_km);
+
+    // If a specific worker was pre-selected, prioritize them
+    if (workerId) {
+      const specific = targetWorkers.find((w: { id: string }) => w.id === workerId);
+      if (specific) {
+        targetWorkers = [specific, ...targetWorkers.filter((w: { id: string }) => w.id !== workerId)];
+      }
+    }
+
+    // 5. Create Job Record
     const { data: job, error: jobError } = await supabase
       .from("jobs")
       .insert({
@@ -96,45 +119,10 @@ export async function POST(req: NextRequest) {
       return serviceUnavailable(SOS_FALLBACK);
     }
 
-    // 5. Find nearby online workers (radius 15km for SOS)
-    const { data: rpcWorkers } = await supabase.rpc("get_nearby_workers", {
-      user_lat: lat,
-      user_lng: lng,
-      trade_filter: trade,
-      radius_km: 15,
-    });
-
-    let targetWorkers = rpcWorkers || [];
-
-    // If a specific worker was pre-selected, prioritize them
-    if (workerId) {
-      const specific = targetWorkers.find((w: { id: string }) => w.id === workerId);
-      if (specific) {
-        targetWorkers = [specific, ...targetWorkers.filter((w: { id: string }) => w.id !== workerId)];
-      }
-    }
-
-    // Fallback if RPC returned 0
-    if (targetWorkers.length === 0) {
-      const { data: fallback } = await supabase
-        .from("worker_profiles")
-        .select("id, latitude, longitude, rate_hourly, is_online")
-        .eq("is_online", true)
-        .or(`trade_primary.eq.${trade},trade.eq.${trade}`)
-        .limit(5);
-
-      if (fallback && fallback.length > 0) {
-        targetWorkers = fallback.map((w) => ({
-          id: w.id,
-          distance_km: 2.1,
-          starting_price: w.rate_hourly || estimatedPrice,
-        }));
-      }
-    }
-
     // 6. Handle no workers available
     if (targetWorkers.length === 0) {
-      await supabase.from("jobs").update({ status: "no_workers" }).eq("id", job.id);
+      const { error } = await supabase.from("jobs").update({ status: "no_workers" }).eq("id", job.id);
+      if (error) return serviceUnavailable(SOS_FALLBACK);
       return NextResponse.json({
         success: true,
         status: "no_workers",
@@ -144,7 +132,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 7. Calculate visit charge by distance
-    const nearestDist = targetWorkers[0]?.distance_km || 1.5;
+    const nearestDist = targetWorkers[0].distance_km;
     let visitCharge = 49;
     if (nearestDist > 7) visitCharge = 119;
     else if (nearestDist >= 3) visitCharge = 79;
@@ -153,14 +141,19 @@ export async function POST(req: NextRequest) {
     const alertRows = targetWorkers.slice(0, 8).map((w: { id: string; distance_km?: number; starting_price?: number }) => ({
       job_id: job.id,
       worker_id: w.id,
-      distance_km: w.distance_km || nearestDist,
+      distance_km: w.distance_km ?? nearestDist,
       payout_amount: Math.round(Number(w.starting_price || estimatedPrice) * 1.25),
       expires_at: expiresAt,
       status: "pending",
       created_at: new Date().toISOString(),
     }));
 
-    await supabase.from("job_alerts").insert(alertRows);
+    const { error: alertError } = await supabase.from("job_alerts").insert(alertRows);
+    if (alertError) {
+      // Do not leave a failed dispatch searching when no alerts were saved.
+      await supabase.from("jobs").update({ status: "no_workers" }).eq("id", job.id).eq("status", "searching");
+      return serviceUnavailable(SOS_FALLBACK);
+    }
 
     // 9. Send FCM Push to all workers (Promise.allSettled)
     const fcmPromises = alertRows.map((a: { worker_id: string; payout_amount: number }) =>

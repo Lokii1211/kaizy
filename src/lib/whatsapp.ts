@@ -31,8 +31,8 @@ const templates: Record<MessageTemplate, Record<string, string>> = {
     ta: "🔔 *புதிய வேலை!*\n\n📋 {jobTitle}\n📍 {location}\n💰 ₹{amount}\n⏰ {timing}\n\n✅ *ACCEPT* என்று பதிலளிக்கவும்\n❌ *SKIP* என்று பதிலளிக்கவும்",
   },
   booking_confirmed: {
-    en: "✅ *Booking Confirmed!*\n\nWorker: {workerName}\nService: {service}\nDate: {date}\nAmount: ₹{amount}\n\n🔒 Payment held in escrow.\n📞 Call: {workerPhone}",
-    hi: "✅ *बुकिंग पक्की!*\n\nकारीगर: {workerName}\nसेवा: {service}\nतारीख: {date}\nराशि: ₹{amount}\n\n🔒 पैसा एस्क्रो में सुरक्षित है।\n📞 कॉल: {workerPhone}",
+    en: "✅ *Booking Confirmed!*\n\nWorker: {workerName}\nService: {service}\nDate: {date}\nAmount: ₹{amount}\n\n📞 Call: {workerPhone}",
+    hi: "✅ *बुकिंग पक्की!*\n\nकारीगर: {workerName}\nसेवा: {service}\nतारीख: {date}\nराशि: ₹{amount}\n\n📞 कॉल: {workerPhone}",
   },
   worker_assigned: {
     en: "🎯 *New Job Assigned!*\n\nClient: {hirerName}\nTask: {task}\nLocation: {location}\nPay: ₹{amount}\n\n🗓 {date}\n📱 Track: {trackingLink}",

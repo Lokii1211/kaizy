@@ -58,6 +58,10 @@ export async function PUT(req: NextRequest) {
     if (hirerStatuses.includes(status) && !isHirer) {
       return NextResponse.json({ success: false, error: "Forbidden: only the booking customer can set this status" }, { status: 403 });
     }
+    if (status === "confirmed" && booking.status !== "completed") {
+      return NextResponse.json({ success: false, error: "Only completed jobs can be confirmed." }, { status: 409 });
+    }
+    let notify: (() => Promise<unknown>) | undefined;
     const updatePayload: Record<string, unknown> = {
       status,
       updated_at: new Date().toISOString(),
@@ -72,7 +76,7 @@ export async function PUT(req: NextRequest) {
     if (status === "en_route") {
       updatePayload.departed_at = nowIso;
       if (hirerUserId) {
-        sendPushNotification(
+        notify = () => sendPushNotification(
           hirerUserId,
           `🚗 ${workerName} is on the way!`,
           `${workerName} has departed and is navigating to your address.`,
@@ -82,7 +86,7 @@ export async function PUT(req: NextRequest) {
     } else if (status === "arrived") {
       updatePayload.arrived_at = nowIso;
       if (hirerUserId) {
-        sendPushNotification(
+        notify = () => sendPushNotification(
           hirerUserId,
           `📍 ${workerName} has arrived!`,
           `${workerName} is at your location. Please share your 4-digit start OTP shown in the app.`,
@@ -96,7 +100,7 @@ export async function PUT(req: NextRequest) {
       updatePayload.auto_release_at = new Date(Date.now() + 48 * 3600000).toISOString(); // 48h escrow window
 
       if (hirerUserId) {
-        sendPushNotification(
+        notify = () => sendPushNotification(
           hirerUserId,
           `✅ Job Completed by ${workerName}!`,
           `Please inspect the completed work, confirm the invoice, and rate your captain.`,
@@ -105,13 +109,13 @@ export async function PUT(req: NextRequest) {
       }
     } else if (status === "confirmed") {
       updatePayload.confirmed_at = nowIso;
-      updatePayload.is_paid = true;
+      // Completion alone does not establish payment or payout.
 
       if (workerUserId) {
-        sendPushNotification(
+        notify = () => sendPushNotification(
           workerUserId,
-          `💰 Payment Released for Job!`,
-          `Hirer confirmed completion. Earnings credited to your Kaizy wallet.`,
+          `Job completion confirmed`,
+          `The hirer confirmed completion. Check earnings for payment status.`,
           `/earnings`
         ).catch(() => {});
       }
@@ -119,15 +123,20 @@ export async function PUT(req: NextRequest) {
       updatePayload.cancelled_at = nowIso;
     }
 
-    const { error: updateErr } = await supabase
+    const { data: saved, error: updateErr } = await supabase
       .from("bookings")
       .update(updatePayload)
-      .eq("id", bookingId);
+      .eq("id", bookingId)
+      .eq("status", booking.status)
+      .select("id").maybeSingle();
 
     if (updateErr) {
       console.error("[dispatch/status update error]", updateErr);
       return serviceUnavailable("Failed to update status. Please try again.");
     }
+
+    if (!saved) return NextResponse.json({ success: false, error: "Booking changed. Refresh and retry." }, { status: 409 });
+    if (notify) await notify();
 
     return NextResponse.json({
       success: true,

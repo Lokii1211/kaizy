@@ -245,3 +245,21 @@ function createDummyOrder(bookingId: string, amount: number, platformFee: number
     dummyPayment: { paymentId, signature: signDummyPayment(orderId, paymentId) },
   };
 }
+
+
+// A signed checkout response alone does not tell us the capture state.
+export async function hasCapturedPayment(paymentId: string, orderId: string, amountInr: number) {
+  const paise = Math.round(amountInr * 100);
+  if (!Number.isSafeInteger(paise) || paise <= 0 || !/^pay_[a-zA-Z0-9]+$/.test(paymentId)) return false;
+  const auth = Buffer.from(RAZORPAY_KEY_ID + ":" + RAZORPAY_KEY_SECRET).toString("base64");
+  const response = await fetch("https://api.razorpay.com/v1/payments/" + paymentId, {
+    headers: { Authorization: "Basic " + auth },
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Payment lookup unavailable");
+  const payment = await response.json();
+  return payment.id === paymentId && payment.order_id === orderId &&
+    payment.status === "captured" && payment.captured === true &&
+    payment.currency === "INR" && payment.amount === paise && payment.amount_refunded === 0;
+}

@@ -28,12 +28,13 @@ export async function POST(req: NextRequest) {
     if (unavailable) return unavailable;
     const supabaseAdmin = getSupabase();
 
-    const { data: booking } = await supabaseAdmin
+    const { data: booking, error: readError } = await supabaseAdmin
       .from('bookings')
       .select('*, jobs(hirer_id)')
       .eq('id', bookingId)
       .single();
 
+    if (readError && readError.code !== 'PGRST116') return serviceUnavailable();
     if (!booking) {
       return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
     }
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     }
 
     const amountInr = Number(booking.total_amount);
-    if (!(amountInr > 0)) {
+    if (!Number.isFinite(amountInr) || amountInr <= 0) {
       return NextResponse.json({ success: false, error: 'Booking amount not set' }, { status: 400 });
     }
 
@@ -65,10 +66,21 @@ export async function POST(req: NextRequest) {
       return serviceUnavailable('Payment setup failed. Please try again shortly.');
     }
 
-    await supabaseAdmin
+    const update = supabaseAdmin
       .from('bookings')
       .update({ razorpay_order_id: order.orderId, payment_status: 'order_created' })
-      .eq('id', bookingId);
+      .eq('id', bookingId)
+      .eq('total_amount', booking.total_amount);
+    // Only attach the order if checkout has not changed during the provider call.
+    const guarded = booking.razorpay_order_id == null
+      ? update.is('razorpay_order_id', null)
+      : update.eq('razorpay_order_id', booking.razorpay_order_id);
+    const { data: saved, error: saveError } = await (booking.payment_status == null
+      ? guarded.is('payment_status', null)
+      : guarded.eq('payment_status', booking.payment_status))
+      .select('id').maybeSingle();
+    if (saveError) return serviceUnavailable('Could not save checkout. Please retry.');
+    if (!saved) return NextResponse.json({ success: false, error: 'Booking changed. Refresh before paying.' }, { status: 409 });
 
     return NextResponse.json({
       success: true,

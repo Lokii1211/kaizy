@@ -17,16 +17,15 @@ interface EmergencyCategory {
   trade: string;
   name: string;
   icon: string;
-  defaultEta: number;
 }
 
 const EMERGENCY_CATEGORIES: EmergencyCategory[] = [
-  { id: "1", key: "power_failure", trade: "electrician", name: "Power Failure", icon: "⚡", defaultEta: 8 },
-  { id: "2", key: "pipe_burst", trade: "plumber", name: "Pipe Burst", icon: "💧", defaultEta: 10 },
-  { id: "3", key: "vehicle_breakdown", trade: "mechanic", name: "Engine Stall / Towing", icon: "🚗", defaultEta: 12 },
-  { id: "4", key: "tyre_puncture", trade: "mechanic", name: "Tyre Puncture", icon: "🛞", defaultEta: 7 },
-  { id: "5", key: "ac_emergency", trade: "ac_repair", name: "AC Gas Leak / Dead AC", icon: "❄️", defaultEta: 15 },
-  { id: "6", key: "lock_broken", trade: "locksmith", name: "Door Lockout", icon: "🔒", defaultEta: 12 },
+  { id: "1", key: "power_failure", trade: "electrician", name: "Power Failure", icon: "⚡" },
+  { id: "2", key: "pipe_burst", trade: "plumber", name: "Pipe Burst", icon: "💧" },
+  { id: "3", key: "vehicle_breakdown", trade: "mechanic", name: "Engine Stall / Towing", icon: "🚗" },
+  { id: "4", key: "tyre_puncture", trade: "mechanic", name: "Tyre Puncture", icon: "🛞" },
+  { id: "5", key: "ac_emergency", trade: "ac_repair", name: "AC Gas Leak / Dead AC", icon: "❄️" },
+  { id: "6", key: "lock_broken", trade: "locksmith", name: "Door Lockout", icon: "🔒" },
 ];
 
 export default function HirerSosPage() {
@@ -39,11 +38,10 @@ export default function HirerSosPage() {
   const [lng, setLng] = useState<number | null>(null);
   const [address, setAddress] = useState<string>("Detecting exact GPS location...");
   const [gpsError, setGpsError] = useState(false);
-  const [manualLandmark, setManualLandmark] = useState("");
   const [tradeEtas, setTradeEtas] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const [noWorkersModal, setNoWorkersModal] = useState(false);
-  const [notified, setNotified] = useState(false);
+  const [dispatchError, setDispatchError] = useState("");
 
   // ── 1. GPS DETECTION (ON MOUNT, ZERO USER ACTION) ──
   const detectLocation = useCallback(() => {
@@ -53,6 +51,7 @@ export default function HirerSosPage() {
         async (pos) => {
           const latitude = pos.coords.latitude;
           const longitude = pos.coords.longitude;
+          setAddress(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
           setLat(latitude);
           setLng(longitude);
 
@@ -89,8 +88,9 @@ export default function HirerSosPage() {
   // ── 2. QUERY REAL ETAS FROM NEAREST WORKERS ──
   useEffect(() => {
     const fetchEtas = async () => {
-      const currentLat = lat || 11.0168;
-      const currentLng = lng || 76.9558;
+      if (lat === null || lng === null) return;
+      const currentLat = lat;
+      const currentLng = lng;
 
       const etas: Record<string, number> = {};
       try {
@@ -116,8 +116,9 @@ export default function HirerSosPage() {
 
   // ── 3. DISPATCH SOS ACTION ──
   const handleFindHelpNow = async () => {
-    const finalAddress = address.trim() || manualLandmark.trim();
-    if (!lat && !manualLandmark.trim()) {
+    if (lat === null || lng === null || loading) return;
+    setDispatchError("");
+    if (!address.trim()) {
       setGpsError(true);
       return;
     }
@@ -131,9 +132,7 @@ export default function HirerSosPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          lat: lat || 11.0168,
-          lng: lng || 76.9558,
-          address: finalAddress || "Coimbatore Emergency Location",
+          lat, lng, address,
           problemType: selectedCategory.key,
           trade: selectedCategory.trade,
           hirerId: user?.id,
@@ -149,16 +148,16 @@ export default function HirerSosPage() {
           router.push(`/hirer/sos/searching?jobId=${data.jobId}`);
         }
       } else {
-        setNoWorkersModal(true);
+        setDispatchError(data.error || "Dispatch unavailable. Please try again.");
       }
     } catch {
-      setNoWorkersModal(true);
+      setDispatchError("Could not confirm dispatch. Check your jobs before retrying.");
     } finally {
       setLoading(false);
     }
   };
 
-  const isButtonEnabled = (lat !== null || manualLandmark.trim().length >= 3) && !loading;
+  const isButtonEnabled = lat !== null && lng !== null && !loading;
 
   return (
     <div
@@ -212,15 +211,7 @@ export default function HirerSosPage() {
               Your Incident Location
             </p>
             {gpsError ? (
-              <input
-                type="text"
-                value={manualLandmark}
-                onChange={(e) => setManualLandmark(e.target.value)}
-                placeholder="Describe where you are (street, landmark, area)..."
-                className="w-full text-[13px] font-bold outline-none bg-transparent mt-0.5"
-                style={{ color: "var(--text-1)" }}
-                autoFocus
-              />
+              <p role="alert">Enable location access and retry GPS to find nearby captains.</p>
             ) : (
               <p className="text-[12px] font-extrabold truncate" style={{ color: "var(--text-1)" }}>
                 📍 {address || "Locating via GPS..."}
@@ -246,7 +237,7 @@ export default function HirerSosPage() {
         <div className="grid grid-cols-2 gap-3 mb-6">
           {EMERGENCY_CATEGORIES.map((cat) => {
             const isSelected = selectedCategory.key === cat.key;
-            const eta = tradeEtas[cat.trade] || cat.defaultEta;
+            const eta = tradeEtas[cat.trade];
 
             return (
               <button
@@ -264,7 +255,7 @@ export default function HirerSosPage() {
                 <div className="flex justify-between items-start">
                   <span className="text-[28px]">{cat.icon}</span>
                   <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
-                    ~{eta} min
+                    {eta ? `~${eta} min` : "ETA unavailable"}
                   </span>
                 </div>
                 <div>
@@ -280,6 +271,7 @@ export default function HirerSosPage() {
 
       {/* ── Bottom CTA ── */}
       <div>
+        {dispatchError && <p role="alert" className="mb-3 text-sm font-bold text-red-500">{dispatchError}</p>}
         <button
           type="button"
           onClick={handleFindHelpNow}
@@ -316,22 +308,9 @@ export default function HirerSosPage() {
               No captains available right now
             </h3>
             <p className="text-[12px] font-medium text-gray-400 mt-1 mb-5">
-              All {selectedCategory.name} captains are currently engaged or offline.
+              No nearby match for {selectedCategory.name}. Please try again later.
             </p>
 
-            {notified ? (
-              <div className="p-3 rounded-[16px] bg-green-500/10 text-green-500 text-[11px] font-bold mb-4">
-                ✓ We will ping your WhatsApp the moment a captain becomes free
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setNotified(true)}
-                className="w-full rounded-[16px] py-3 text-[12px] font-black bg-[#FF6B00] text-white mb-2.5 active:scale-95"
-              >
-                🔔 Notify me when available
-              </button>
-            )}
 
             <button
               type="button"

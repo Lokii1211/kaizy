@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     });
 
     // Fallback to accept_job_alert if name differs
-    if (rpcRes.error) {
+    if (rpcRes.error?.code === "PGRST202") {
       rpcRes = await supabase.rpc("accept_job_alert", {
         p_alert_id: alertId,
         p_worker_id: workerId,
@@ -45,7 +45,8 @@ export async function POST(req: NextRequest) {
     const { data: rpcData, error: rpcError } = rpcRes;
 
     // Check conflict / already taken
-    if (rpcError || !rpcData || rpcData.success === false || rpcData.error === "already_taken") {
+    if (rpcError || !rpcData) return NextResponse.json({ success: false, error: "Unable to confirm acceptance. Check your jobs." }, { status: 503 });
+    if ( rpcData.success === false || rpcData.error === "already_taken") {
       return NextResponse.json(
         { success: false, reason: "already_taken", error: "This job was already accepted by another captain" },
         { status: 409 }
@@ -76,7 +77,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Send WhatsApp Confirmation to Hirer (async, non-blocking)
-    if (hirerObj.phone) {
+    if (hirerObj.phone && booking?.worker?.phone && booking?.hirer_price != null) {
       sendWhatsAppNotification({
         to: hirerObj.phone,
         template: "booking_confirmed",
@@ -84,8 +85,8 @@ export async function POST(req: NextRequest) {
           workerName,
           service: booking?.jobs?.trade || "Emergency Service",
           date: "Now (Instant Dispatch)",
-          amount: String(booking?.hirer_price || 350),
-          workerPhone: booking?.worker?.phone || "+919876500000",
+          amount: String(booking.hirer_price),
+          workerPhone: booking.worker.phone,
         },
       }).catch(() => {});
     }

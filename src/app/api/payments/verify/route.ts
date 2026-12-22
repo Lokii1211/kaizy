@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
-import { verifyPaymentSignature, getRazorpayMode, isDummyOrderId } from '@/lib/razorpay';
+import { hasCapturedPayment, verifyPaymentSignature, getRazorpayMode, isDummyOrderId } from '@/lib/razorpay';
 import { getUserFromRequest } from '@/lib/auth';
 import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from '@/lib/api-errors';
 
@@ -22,7 +22,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'bookingId, orderId, paymentId and signature required' }, { status: 400 });
     }
 
-    if (getRazorpayMode() === 'unconfigured') {
+    const mode = getRazorpayMode();
+    if (mode === 'unconfigured') {
       return serviceUnavailable('Payments are temporarily unavailable. Please try again shortly.');
     }
 
@@ -43,11 +44,12 @@ export async function POST(req: NextRequest) {
 
     // Bind payment to THIS booking's order + payer; block replay of a
     // valid signature against another booking, and double-crediting.
-    const { data: existing } = await supabaseAdmin
+    const { data: existing, error: readError } = await supabaseAdmin
       .from('bookings')
       .select('*, jobs(hirer_id)')
       .eq('id', bookingId)
       .single();
+    if (readError && readError.code !== 'PGRST116') return serviceUnavailable();
     if (!existing) {
       return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
     }
@@ -65,47 +67,64 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Booking already paid' }, { status: 409 });
     }
 
+    if (!dummy) {
+      try {
+        if (!await hasCapturedPayment(paymentId, orderId, Number(existing.total_amount))) {
+          return NextResponse.json({ success: false, error: 'Capture not confirmed. Check your payment before paying again.' }, { status: 409 });
+        }
+      } catch {
+        return serviceUnavailable('Unable to confirm capture. Check your payment before paying again.');
+      }
+    }
+
     // Update booking
-    const { data: booking } = await supabaseAdmin
+    const { data: booking, error: saveError } = await supabaseAdmin
       .from('bookings')
       .update({
         razorpay_payment_id: paymentId,
         payment_status: 'captured',
       })
       .eq('id', bookingId)
+      .eq('total_amount', existing.total_amount)
+      .eq('razorpay_order_id', orderId)
+      .eq('payment_status', 'order_created')
       .select()
-      .single();
+      .maybeSingle();
 
-    // Notify worker about payment (never for dummy/test payments —
-    // no real money moved, so no "payment secured" message)
-    if (!dummy && booking?.worker_id) {
-      await createNotification(
-        booking.worker_id,
-        'PAYMENT_RECEIVED',
-        `💰 ₹${booking.net_to_worker} payment secured!`,
-        `Payment will be released after job completion.`,
-        { bookingId, amount: booking.net_to_worker }
-      );
-    }
+    if (saveError) return serviceUnavailable('Could not confirm payment. Check payment status before retrying.');
+    if (!booking) return NextResponse.json({ success: false, error: 'Payment status changed. Refresh booking.' }, { status: 409 });
 
-    // Add to earnings ledger (skipped for dummy payments)
-    if (!dummy && booking) {
-      await supabaseAdmin.from('earnings').insert({
+    // Test and dummy checkouts never create real earnings or payment notifications.
+    if (mode === 'live' && !dummy) {
+      const { error: ledgerError } = await supabaseAdmin.from('earnings').insert({
         worker_id: booking.worker_id,
         booking_id: bookingId,
         amount: booking.net_to_worker,
         type: 'job_payment',
         status: 'pending',
       });
+      if (ledgerError) {
+        console.error('[payments/verify] earnings reconciliation required', bookingId);
+        return NextResponse.json({ success: true, earningsPending: true, mode, testMode: false,
+          message: 'Payment recorded. Earnings reconciliation pending. Do not pay again.' });
+      }
+      if (booking.worker_id) {
+        await createNotification(
+          booking.worker_id, 'PAYMENT_RECEIVED',
+          'Booking payment recorded',
+          'Check your earnings for the pending amount.',
+          { bookingId, amount: booking.net_to_worker }
+        ).catch(() => console.error('[payments/verify] notification failed', bookingId));
+      }
     }
 
     return NextResponse.json({
       success: true,
-      message: dummy
-        ? 'Dummy test payment verified — no real money was charged'
+      message: mode !== 'live'
+        ? 'Test payment verified — no real money was charged'
         : 'Payment verified successfully',
-      mode: getRazorpayMode(),
-      testMode: dummy || getRazorpayMode() === 'test',
+      mode,
+      testMode: mode !== 'live',
     });
   } catch (error) {
     console.error('[payments/verify error]', error);
