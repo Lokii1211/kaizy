@@ -37,13 +37,21 @@ export async function POST(request: NextRequest) {
     const { action } = body;
     const supabase = getSupabase();
 
-    // ── START TRACKING SESSION ──
+    if(!body.bookingId || user.userType!=="worker") return NextResponse.json({success:false,error:"Assigned worker required"},{status:403});
+    const {data:assigned}=await supabase.from("bookings").select("job_id,status,otp")
+      .eq("id",body.bookingId).eq("worker_id",user.sub).maybeSingle();
+    if(!assigned || !["accepted","en_route","arrived","in_progress"].includes(assigned.status)) {
+      return NextResponse.json({success:false,error:"Active booking required"},{status:403});
+    }
+    const valid=(lat:number,lng:number)=>Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180;
     if (action === 'start') {
-      const {
-        bookingId,
-        workerLat = 11.022, workerLng = 76.960,
-        destLat = 11.0168, destLng = 76.9558,
-      } = body;
+      const {bookingId,workerLat,workerLng}=body;
+      const {data:job}=await supabase.from("jobs").select("latitude,longitude").eq("id",assigned.job_id).maybeSingle();
+      const destLat=Number(job?.latitude),destLng=Number(job?.longitude);
+      if(!["accepted","en_route"].includes(assigned.status) || job?.latitude==null || job?.longitude==null ||
+         !valid(workerLat,workerLng) || !valid(destLat,destLng) || !assigned.otp){
+        return NextResponse.json({success:false,error:"Valid worker GPS and booking destination required"},{status:400});
+      }
 
       if (!bookingId) {
         return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
@@ -58,7 +66,7 @@ export async function POST(request: NextRequest) {
       const dist = haversine(workerLat, workerLng, destLat, destLng);
       const eta = Math.round(dist * 6 + 3);
       const heading = calculateHeading(workerLat, workerLng, destLat, destLng);
-      const otp = generateNumericOtp(4);
+      const otp = assigned.otp;
 
       const { data, error } = await supabase
         .from('tracking_sessions')
@@ -85,16 +93,13 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: 'Failed to start tracking' }, { status: 500 });
       }
 
-      // Also store OTP on the booking for verify_otp step
-      await supabase.from('bookings').update({ otp }).eq('id', bookingId);
-
       return NextResponse.json({
         success: true,
         data: {
           bookingId, status: 'en_route',
           worker: { id: workerId, lat: workerLat, lng: workerLng },
           destination: { lat: destLat, lng: destLng },
-          heading, speed: 0, eta, otp,
+          heading, speed: 0, eta,
           distanceKm: Math.round(dist * 100) / 100,
           startedAt: data.started_at,
         },
@@ -104,7 +109,7 @@ export async function POST(request: NextRequest) {
     // ── UPDATE WORKER GPS LOCATION (With Mock & Velocity Defense) ──
     if (action === 'update') {
       const { bookingId, lat, lng, speed = 0, isMock = false, is_mock = false } = body;
-      if (!bookingId || lat == null || lng == null) {
+      if (!bookingId || !valid(lat,lng)) {
         return NextResponse.json({ success: false, error: 'bookingId, lat, lng required' }, { status: 400 });
       }
 
@@ -161,7 +166,7 @@ export async function POST(request: NextRequest) {
         })
         .eq('booking_id', bookingId);
 
-      if (updateErr) console.error('[tracking/update]', updateErr);
+      if (updateErr) return NextResponse.json({success:false,error:"Location update failed"},{status:503});
 
       return NextResponse.json({
         success: true,
@@ -188,14 +193,14 @@ export async function POST(request: NextRequest) {
       if (!session) {
         return NextResponse.json({ success: false, error: 'Session not found' }, { status: 404 });
       }
-      if (session.otp !== String(otp)) {
+      if (assigned.status!=="arrived" || !assigned.otp || String(assigned.otp)!==String(otp) || String(session.otp)!==String(otp)) {
         return NextResponse.json({ success: false, error: 'Invalid OTP' }, { status: 400 });
       }
 
-      await supabase
-        .from('tracking_sessions')
-        .update({ status: 'working', updated_at: new Date().toISOString() })
-        .eq('booking_id', bookingId);
+      const {data:updated,error}=await supabase.from("tracking_sessions")
+        .update({status:"working",updated_at:new Date().toISOString()})
+        .eq("booking_id",bookingId).eq("worker_id",user.sub).select("id").maybeSingle();
+      if(error || !updated) return NextResponse.json({success:false,error:"Verification unavailable"},{status:503});
 
       return NextResponse.json({
         success: true,
@@ -203,49 +208,8 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // ── MARK JOB COMPLETE ──
-    if (action === 'complete') {
-      const { bookingId } = body;
-
-      await supabase
-        .from('tracking_sessions')
-        .update({ status: 'completed', completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-        .eq('booking_id', bookingId);
-
-      // Update booking status
-      await supabase
-        .from('bookings')
-        .update({ status: 'completed', completed_at: new Date().toISOString() })
-        .eq('id', bookingId);
-
-      return NextResponse.json({
-        success: true,
-        data: { bookingId, status: 'completed', message: 'Job complete! Please review and release payment.' },
-      });
-    }
-
-    // ── CHANGE STATUS (en_route → arrived → working, etc.) ──
-    if (action === 'status') {
-      const { bookingId, status } = body;
-      const validStatuses = ['en_route', 'arrived', 'working', 'completed'];
-      if (!validStatuses.includes(status)) {
-        return NextResponse.json({ success: false, error: 'Invalid status' }, { status: 400 });
-      }
-
-      await supabase
-        .from('tracking_sessions')
-        .update({ status, updated_at: new Date().toISOString() })
-        .eq('booking_id', bookingId);
-
-      // Sync to bookings table too
-      await supabase
-        .from('bookings')
-        .update({ status: status === 'working' ? 'in_progress' : status })
-        .eq('id', bookingId);
-
-      return NextResponse.json({ success: true, data: { bookingId, status } });
-    }
-
+    // Lifecycle changes must use the guarded booking status endpoint.
+    if(action==="complete" || action==="status") return NextResponse.json({success:false,error:"Use booking status"},{status:409});
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
   } catch (e) {
     console.error('[tracking error]', e);
@@ -265,6 +229,7 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = getSupabase();
     const user = await getUserFromRequest(request.cookies);
+    if(!user) return NextResponse.json({success:false,error:"Authentication required"},{status:401});
 
     const { data: session, error } = await supabase
       .from('tracking_sessions')
@@ -283,7 +248,9 @@ export async function GET(request: NextRequest) {
       .eq('id', bookingId)
       .single();
 
-    const isHirer = !!user?.sub && (booking?.hirer_id === user.sub || session.hirer_id === user.sub);
+    if(!user || !booking || (booking.hirer_id!==user.sub && booking.worker_id!==user.sub) || booking.worker_id!==session.worker_id)
+      return NextResponse.json({success:false,error:"Booking party required"},{status:403});
+    const isHirer=booking.hirer_id===user.sub;
 
     const dist = haversine(session.worker_lat, session.worker_lng, session.dest_lat, session.dest_lng);
 

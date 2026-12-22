@@ -32,7 +32,6 @@ export async function GET(req: NextRequest) {
         locked: true,
         lockReason: `Pending commission ₹${totalPending} exceeds ₹200 limit. Please clear dues via UPI to receive new job alerts.`,
         pendingAmount: totalPending,
-        upiPayLink: `upi://pay?pa=kaizy@icici&pn=Kaizy+Platform&am=${totalPending}&cu=INR&tn=Commission+Clearance+${workerId.slice(0, 8)}`,
       });
     }
 
@@ -45,7 +44,8 @@ export async function GET(req: NextRequest) {
         status,
         round,
         expires_at,
-        jobs (
+        jobs!inner (
+          scheduled_for,
           id,
           trade,
           problem_type,
@@ -61,6 +61,7 @@ export async function GET(req: NextRequest) {
       `)
       .eq("worker_id", workerId)
       .eq("status", "pending")
+      .eq("jobs.status","searching")
       .gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false })
       .limit(1);
@@ -120,13 +121,14 @@ export async function GET(req: NextRequest) {
       data: {
         id: alert.id,
         jobId: alert.job_id,
+        scheduledFor:job?.scheduled_for || null,
         trade,
         tradeIcon: tradeIcons[trade] || "🔧",
         problem: String(job?.problem_type || job?.description || "Service requested").replace(/_/g, " "),
         distance: Math.round(distance * 10) / 10,
         eta,
         earnings,
-        hirerRating: Number(hirerUser?.avg_rating || 4.5),
+        hirerRating: Number(hirerUser?.avg_rating || 0),
         hirerName: String(session?.hirer_name || hirerUser?.name || "Customer"),
         duration: "45-60 min",
         isEmergency: job?.urgency === "emergency" || job?.urgency === "sos" || String(job?.problem_type || "").includes("emergency"),

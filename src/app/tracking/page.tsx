@@ -18,7 +18,7 @@ const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
 // ============================================================
 
 interface TrackingData {
-  status: "en_route" | "arrived" | "working" | "completed";
+  status: "waiting" | "accepted" | "cancelled" | "en_route" | "arrived" | "working" | "completed";
   worker: { id: string; name: string; lat: number; lng: number; heading?: number; speed?: number };
   destination: { lat: number; lng: number };
   eta: number;
@@ -56,6 +56,9 @@ const tradeIcons: Record<string, string> = {
 };
 
 const statusConfig = {
+  waiting:{label:"Checking booking",color:"var(--text-2)",icon:"…"},
+  accepted:{label:"Accepted · awaiting departure",color:"var(--info)",icon:"✓"},
+  cancelled:{label:"Cancelled",color:"var(--text-2)",icon:"×"},
   en_route: { label: "Worker on the way", color: "var(--info)", icon: "🚗" },
   arrived:  { label: "Worker has arrived!", color: "var(--warning)", icon: "📍" },
   working:  { label: "Job in progress", color: "var(--brand)", icon: "🔧" },
@@ -77,7 +80,7 @@ function TrackingContent() {
   const [showChat, setShowChat] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
   const [eta, setEta] = useState(0);
-  const [status, setStatus] = useState<TrackingData["status"]>("en_route");
+  const [status, setStatus] = useState<TrackingData["status"]>("waiting");
   const [loading, setLoading] = useState(true);
   const [bookingAmount, setBookingAmount] = useState(0);
   const [paymentDone, setPaymentDone] = useState(false);
@@ -137,9 +140,9 @@ function TrackingContent() {
           setWorker(prev => ({
             name: d.worker.name,
             trade: prev?.trade || "technician",
-            rating: prev?.rating || 4.5,
+            rating: prev?.rating || 0,
             initials: d.worker.name.split(" ").map((s: string) => s[0]).join("").toUpperCase().slice(0, 2),
-            kaizyScore: prev?.kaizyScore || 500,
+            kaizyScore: prev?.kaizyScore || 0,
             tradeIcon: prev?.tradeIcon || "🔧",
           }));
         }
@@ -150,6 +153,10 @@ function TrackingContent() {
       if (bookingJson.success && bookingJson.data) {
         const bk = bookingJson.data;
         setBookingStatusExt(bk.status || "");
+        if (bk.job?.latitude!=null && bk.job?.longitude!=null) setUserPos({lat:Number(bk.job.latitude),lng:Number(bk.job.longitude)});
+        if(["accepted","en_route","arrived","cancelled","completed"].includes(bk.status)) setStatus(bk.status);
+        if(bk.status==="in_progress") setStatus("working");
+        if(bk.status==="completed")setShowPayment(bk.payment_status!=="paid");
         if (bk.status === "quote_sent" && bk.worker_diagnosis) {
           setQuoteData({
             diagnosis: bk.worker_diagnosis,
@@ -341,7 +348,7 @@ function TrackingContent() {
 
   const cfg = statusConfig[status] || statusConfig.en_route;
   const workerPos = tracking?.worker ? { lat: tracking.worker.lat, lng: tracking.worker.lng } : null;
-  const mapCenter = userPos || workerPos || { lat: 11.0168, lng: 76.9558 };
+  const mapCenter = userPos || workerPos;
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: "var(--bg-app)" }}>
@@ -372,7 +379,7 @@ function TrackingContent() {
       <div className="flex-1 relative min-h-[260px] mx-4 rounded-[20px] overflow-hidden" style={{ background: "var(--bg-surface)" }}>
         {loading ? (
           <div className="absolute inset-0 w-full h-full skeleton rounded-[20px]" />
-        ) : (
+        ) : !mapCenter ? <p className="p-5 text-sm">Waiting for location data</p> : (
           <LiveMap
             center={mapCenter}
             workerPos={workerPos}
@@ -429,7 +436,7 @@ function TrackingContent() {
         </div>
 
         {/* OTP — always visible so customer can share with worker */}
-        {tracking?.otp && status !== "completed" && (
+        {tracking?.otp && status === "arrived" && (
           <div className="mt-3 rounded-[14px] p-3 flex items-center justify-between"
             style={{ background: status === "arrived" ? "rgba(245,158,11,0.12)" : "var(--bg-surface)", border: status === "arrived" ? "1px solid rgba(245,158,11,0.3)" : "none" }}>
             <div>

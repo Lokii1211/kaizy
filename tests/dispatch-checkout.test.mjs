@@ -259,3 +259,37 @@ for(const found of [true,false]){
     assert.deepEqual(filters.slice(0,3),[['id','job'],['hirer_id','customer'],['status','searching']]);
   });
 }
+
+const trackingModules=db=>({
+  'next/server':{NextResponse:Response},
+  '@/lib/supabase':{getSupabase:()=>db},
+  '@/lib/auth':{getUserFromRequest:async cookies=>cookies.user},
+  '@/lib/otp':{}
+});
+test('tracking start uses assigned destination and never returns the start code to a worker',async()=>{
+  let written;
+  const db={from(table){return {
+    select(){return this;},eq(){return this;},upsert(row){written=row;return this;},
+    maybeSingle(){return {data:table==='bookings'?{job_id:'job',status:'accepted',otp:'1234'}:{latitude:13,longitude:80}};},
+    single(){return {data:{started_at:'now'}};}
+  };}};
+  const api=load('src/app/api/tracking/route.ts',trackingModules(db));
+  const res=await api.POST({cookies:{user:{sub:'worker',userType:'worker'}},json:async()=>({
+    action:'start',bookingId:'booking',workerLat:13.01,workerLng:80.01,destLat:11,destLng:77
+  })});
+  assert.equal(res.status,200);
+  assert.equal(written.dest_lat,13);
+  assert.equal(written.dest_lng,80);
+  assert.equal((await res.json()).data.otp,undefined);
+});
+test('tracking read requires a session',async()=>{
+  const api=load('src/app/api/tracking/route.ts',trackingModules({}));
+  const response=await api.GET({url:'https://example.invalid/api/tracking?bookingId=b',cookies:{}});
+  assert.equal(response.status,401);
+});
+test('tracking read requires participation',async()=>{
+  const db={from(table){return {select(){return this;},eq(){return this;},single(){return {data:{worker_id:'w',hirer_id:'h'}};}};}};
+  const api=load('src/app/api/tracking/route.ts',trackingModules(db));
+  const response=await api.GET({url:'https://example.invalid/api/tracking?bookingId=b',cookies:{user:{sub:'other'}}});
+  assert.equal(response.status,403);
+});

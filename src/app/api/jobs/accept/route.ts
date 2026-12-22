@@ -33,37 +33,20 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabase();
 
-    // Scheduled-job slot conflict check: if this alert's job has a
-    // scheduled_for, reject when the worker already holds another booking
-    // within ±90 minutes of that slot.
-    try {
-      const { data: alertRow } = await supabase
-        .from('job_alerts')
-        .select('job_id, jobs(scheduled_for)')
-        .eq('id', alertId)
-        .single();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const scheduledFor = (alertRow as any)?.jobs?.scheduled_for;
-      if (scheduledFor) {
-        const slot = new Date(scheduledFor).getTime();
-        const windowMs = 90 * 60 * 1000;
-        const { data: conflicts } = await supabase
-          .from('bookings')
-          .select('id, scheduled_for, jobs!inner(scheduled_for)')
-          .eq('worker_id', workerId)
-          .in('status', ['accepted', 'scheduled', 'en_route', 'in_progress'])
-          .gte('jobs.scheduled_for', new Date(slot - windowMs).toISOString())
-          .lte('jobs.scheduled_for', new Date(slot + windowMs).toISOString())
-          .limit(1);
-        if (conflicts && conflicts.length > 0) {
-          return NextResponse.json({
-            success: false,
-            error: 'You already have a booking near this time slot',
-            reason: 'slot_conflict',
-          }, { status: 409 });
-        }
-      }
-    } catch { /* conflict check is best-effort — never block accepts on its failure */ }
+    const {data:alertRow,error:lookupError}=await supabase.from("job_alerts")
+      .select("jobs(scheduled_for)").eq("id",alertId).eq("worker_id",workerId).maybeSingle();
+    if (lookupError) return NextResponse.json({success:false,error:"Availability check failed"},{status:503});
+    if (!alertRow) return NextResponse.json({success:false,error:"Request unavailable"},{status:404});
+    const job=Array.isArray(alertRow.jobs)?alertRow.jobs[0]:alertRow.jobs;
+    if(job?.scheduled_for){
+      const time=Date.parse(job.scheduled_for);
+      if(!(time>Date.now())) return NextResponse.json({success:false,error:"Slot expired"},{status:409});
+      const {count,error}=await supabase.from("bookings").select("id",{count:"exact",head:true})
+        .eq("worker_id",workerId).neq("status","cancelled")
+        .gte("scheduled_for",new Date(time-7200000).toISOString()).lte("scheduled_for",new Date(time+7200000).toISOString());
+      if(error || count==null) return NextResponse.json({success:false,error:"Availability check failed"},{status:503});
+      if(count) return NextResponse.json({success:false,error:"Slot unavailable"},{status:409});
+    }
 
     // Call the atomic accept function (handles race conditions)
     const { data, error } = await supabase.rpc('accept_job_atomic', {
@@ -88,46 +71,14 @@ export async function POST(req: NextRequest) {
       }, { status: 409 });
     }
 
-    // data.job_id may be the real job UUID or text depending on migration version
-    const jobId = data.job_id as string;
-    let bookingId = data.booking_id as string;
-
-    // If RPC didn't create a booking (migration 003 scenario), create one here
-    if (!bookingId || bookingId === jobId) {
-      const { data: existingBooking } = await supabase
-        .from('bookings')
-        .select('id, hirer_id')
-        .eq('job_id', jobId)
-        .neq('status', 'cancelled')
-        .single();
-
-      if (existingBooking) {
-        bookingId = existingBooking.id;
-      } else {
-        // Get hirer_id from jobs table
-        const { data: jobRow } = await supabase.from('jobs').select('hirer_id').eq('id', jobId).single();
-        const otp = data.otp || generateNumericOtp(4);
-        const { data: newBooking } = await supabase
-          .from('bookings')
-          .insert({
-            job_id: jobId,
-            hirer_id: jobRow?.hirer_id || null,
-            worker_id: workerId,
-            status: 'accepted',
-            otp,
-            visit_charge: 49,
-            platform_fee: 5,
-          })
-          .select('id')
-          .single();
-        bookingId = newBooking?.id || jobId;
-      }
-    }
+    const jobId=data.job_id as string;
+    const bookingId=data.booking_id as string;
+    if (!bookingId || bookingId===jobId) return NextResponse.json({success:false,error:"Booking not confirmed"},{status:503});
 
     // Get booking and hirer details for notification
     const { data: booking } = await supabase
       .from('bookings')
-      .select('hirer_id, otp')
+      .select('hirer_id')
       .eq('id', bookingId)
       .single();
 
@@ -144,9 +95,9 @@ export async function POST(req: NextRequest) {
         booking.hirer_id,
         'BOOKING_ACCEPTED',
         `✅ ${worker?.name || 'Worker'} accepted your job!`,
-        `ETA: ~10 minutes · OTP: ${booking.otp || data.otp}`,
-        { bookingId, workerId, workerName: worker?.name, otp: booking.otp || data.otp }
-      );
+        "Open My bookings for details.",
+        {bookingId,workerId,workerName:worker?.name}
+      ).catch(()=>console.warn("Booking notification unavailable"));
     }
 
     return NextResponse.json({

@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
-import { getSupabase } from "@/lib/supabase";
+
 import JobAlertOverlay, { JobAlert } from "@/components/JobAlertOverlay";
 import NightSafetyBriefing from "@/components/NightSafetyBriefing";
 import LoadingShell from "@/components/LoadingShell";
@@ -92,11 +92,8 @@ export default function WorkerDashboardPage() {
   const [showNightBriefing, setShowNightBriefing] = useState(false);
   const [pendingAlertId, setPendingAlertId] = useState<string | null>(null);
 
-  // Available nearby jobs feed
-  const [nearbyJobs, setNearbyJobs] = useState<NearbyJob[]>([]);
-  const [loadingJobs, setLoadingJobs] = useState(false);
-
-  const supabase = useMemo(() => getSupabase(), []);
+  const dismissed=useRef<string|null>(null);
+  const [alertNotice,setAlertNotice]=useState("Checking requests…");
   const currentUserId = user?.id || authUser?.id;
 
   const showToast = useCallback((msg: string, type: "success" | "error" = "success") => {
@@ -134,7 +131,7 @@ export default function WorkerDashboardPage() {
     };
 
     fetchUserData();
-  }, [supabase]);
+  }, []);
 
   // ── 2. REAL ONLINE TOGGLE WITH GPS ──
   const toggleOnline = async () => {
@@ -210,168 +207,45 @@ export default function WorkerDashboardPage() {
     }
   };
 
-  // Subscribe to own profile updates for multi-device sync
-  useEffect(() => {
-    if (!currentUserId) return;
-
-    const channel = supabase
-      .channel(`my-profile-${currentUserId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "worker_profiles",
-          filter: `id=eq.${currentUserId}`,
-        },
-        (payload) => {
-          if (payload.new && typeof payload.new.is_online === "boolean") {
-            setIsOnline(payload.new.is_online);
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [currentUserId, supabase]);
-
-  // ── 3. REAL EARNINGS FETCH BY PERIOD (Today / Week / Month) ──
-  const fetchEarnings = useCallback(
-    async (p: "today" | "week" | "month") => {
-      if (!currentUserId) return;
-
-      const startMap: Record<string, string> = {
-        today: new Date().toISOString().split("T")[0] + "T00:00:00",
-        week: new Date(Date.now() - 7 * 86400000).toISOString(),
-        month: new Date(Date.now() - 30 * 86400000).toISOString(),
-      };
-
-      try {
-        const { data, error } = await supabase
-          .from("bookings")
-          .select("net_to_worker, hirer_price, final_amount, status")
-          .eq("worker_id", currentUserId)
-          .in("status", ["confirmed", "completed", "paid", "in_progress"])
-          .gte("created_at", startMap[p]);
-
-        if (!error && data) {
-          const total = data.reduce(
-            (sum, b) => sum + Number(b.net_to_worker || b.final_amount || b.hirer_price || 0),
-            0
-          );
-          setEarnings(total);
-          setJobCount(data.length);
-        } else {
-          // Fallback to API earnings calculation
-          const res = await fetch(`/api/earnings?period=${p}`);
-          const json = await res.json();
-          if (json.success) {
-            setEarnings(Number(json.totalEarnings) || 0);
-            setJobCount(Number(json.totalJobs) || 0);
-          }
-        }
-      } catch (err) {
-        console.error("[fetchEarnings error]", err);
-      }
-    },
-    [currentUserId, supabase]
-  );
+  const fetchEarnings=useCallback(async (p:"today"|"week"|"month")=>{
+    if(!currentUserId) return;
+    try {
+      const res=await fetch("/api/earnings?period="+p);
+      const json=await res.json();
+      if(!res.ok || !json.success) throw Error();
+      setEarnings(Number(json.totalEarnings)||0);
+      setJobCount(Number(json.totalJobs)||0);
+    } catch {showToast("Earnings temporarily unavailable","error");}
+  },[currentUserId,showToast]);
 
   useEffect(() => {
     fetchEarnings(period);
   }, [period, fetchEarnings]);
 
-  // ── 4. REAL-TIME JOB ALERTS SUBSCRIPTION ──
-  useEffect(() => {
-    if (!isOnline || !currentUserId) return;
-
-    const channel = supabase
-      .channel(`job-alerts-${currentUserId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "job_alerts",
-          filter: `worker_id=eq.${currentUserId}`,
-        },
-        async (payload) => {
-          const alertData = payload.new;
-          if (alertData && new Date(alertData.expires_at) > new Date()) {
-            // Fetch full job details
-            const { data: job } = await supabase
-              .from("jobs")
-              .select("*, users(name)")
-              .eq("id", alertData.job_id)
-              .maybeSingle();
-
-            if (job) {
-              const alertObj: JobAlert = {
-                id: alertData.id,
-                trade: job.trade || "electrician",
-                tradeIcon: tradeIcons[job.trade] || "🔧",
-                problem: job.problem_type?.replace(/_/g, " ") || job.description || "Service Request",
-                distance: alertData.distance_km || 1.8,
-                eta: Math.ceil((alertData.distance_km || 1.8) / 0.5),
-                earnings: alertData.payout_amount || job.estimated_price || 350,
-                hirerRating: 4.9,
-                hirerName: job.users?.name || "Customer",
-                duration: `${job.duration_min || 45} mins`,
-                isEmergency: job.job_type === "sos" || job.urgency === "emergency",
-                address: job.address || job.landmark || "Nearby Customer Location",
-              };
-
-              setActiveJobAlert(alertObj);
-              if ("vibrate" in navigator) navigator.vibrate([500, 200, 200]);
-            }
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [isOnline, currentUserId, supabase]);
-
-  // ── 5. JOB FEED (Available Nearby Jobs) ──
-  const fetchNearbyJobs = useCallback(async () => {
-    try {
-      setLoadingJobs(true);
-      const workerTrade = user?.trade_primary || user?.trade;
-
-      let query = supabase
-        .from("jobs")
-        .select("*")
-        .eq("status", "searching")
-        .order("created_at", { ascending: false })
-        .limit(6);
-
-      if (workerTrade) {
-        query = query.eq("trade", workerTrade);
+  // Show only requests assigned to this worker through the authenticated API.
+  useEffect(()=>{
+    if(!currentUserId || !isOnline){setActiveJobAlert(null);return;}
+    const controller=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    async function refresh(){
+      try {
+        const response=await fetch("/api/workers/alerts",{signal:controller.signal,cache:"no-store"});
+        const result=await response.json();
+        if(controller.signal.aborted) return;
+        if(!response.ok || !result.success) throw Error();
+        const next=result.data;
+        const visible=next && next.secondsLeft>0 && next.id!==dismissed.current;
+        setAlertNotice(result.locked?result.lockReason:visible?"New request received.":"Online and waiting for requests.");
+        setActiveJobAlert(prev=>visible?(prev?.id===next.id?prev:next):null);
+      } catch {
+        if(!controller.signal.aborted) setAlertNotice("Could not check requests. Retrying automatically…");
       }
-
-      const { data, error } = await query;
-      if (!error && data) {
-        setNearbyJobs(data);
-      } else {
-        setNearbyJobs([]);
-      }
-    } catch (err) {
-      console.error("[fetchNearbyJobs error]", err);
-      setNearbyJobs([]);
-    } finally {
-      setLoadingJobs(false);
+      if(!controller.signal.aborted)timer=setTimeout(refresh,5000);
     }
-  }, [user, supabase]);
+    refresh();
+    return ()=>{controller.abort();clearTimeout(timer);};
+  },[currentUserId,isOnline]);
 
-  useEffect(() => {
-    fetchNearbyJobs();
-    const interval = setInterval(fetchNearbyJobs, 25000);
-    return () => clearInterval(interval);
-  }, [fetchNearbyJobs]);
 
   // ── JOB ACCEPT / DECLINE HANDLERS ──
   const handleAcceptJob = useCallback(
@@ -387,14 +261,15 @@ export default function WorkerDashboardPage() {
         const json = await res.json();
 
         if (json.success && json.data?.bookingId) {
-          const { bookingId, otp } = json.data;
+          const { bookingId } = json.data;
+          dismissed.current=alertId;
           if ("vibrate" in navigator) navigator.vibrate([100, 50, 100]);
 
           try {
             sessionStorage.setItem(
               "kaizy_active_job",
               JSON.stringify({
-                jobId: activeJobAlert.id,
+                jobId: json.data.jobId,
                 bookingId,
                 trade: activeJobAlert.trade,
                 problem: activeJobAlert.problem,
@@ -405,11 +280,11 @@ export default function WorkerDashboardPage() {
 
           setAcceptedJob({
             bookingId,
-            otp,
-            message: "Job accepted! Head to the customer.",
+            otp:"",
+            message: activeJobAlert.scheduledFor ? "Scheduled job accepted." : "Job accepted! Head to the customer.",
           });
           setActiveJobAlert(null);
-          setTimeout(() => router.push("/active-job"), 1500);
+          setTimeout(() => router.push(activeJobAlert.scheduledFor ? "/worker/my-jobs" : "/active-job"), 1500);
         } else {
           setAcceptedJob({
             bookingId: "",
@@ -450,6 +325,8 @@ export default function WorkerDashboardPage() {
   );
 
   const handleDeclineJob = useCallback((alertId: string) => {
+    dismissed.current=alertId;
+    setShowNightBriefing(false); setPendingAlertId(null);
     setActiveJobAlert(null);
   }, []);
 
@@ -497,7 +374,7 @@ export default function WorkerDashboardPage() {
       {/* ═══ REALTIME FULL-SCREEN JOB ALERT OVERLAY ═══ */}
       {activeJobAlert && (
         <JobAlertOverlay
-          alert={activeJobAlert}
+          key={activeJobAlert.id} alert={activeJobAlert}
           onAccept={handleJobAlertAccept}
           onDecline={handleDeclineJob}
         />
@@ -520,7 +397,7 @@ export default function WorkerDashboardPage() {
           onDecline={() => {
             setShowNightBriefing(false);
             setPendingAlertId(null);
-            setActiveJobAlert(null);
+            handleDeclineJob(activeJobAlert.id);
           }}
         />
       )}
@@ -767,122 +644,10 @@ export default function WorkerDashboardPage() {
         </div>
       </div>
 
-      {/* ══════════════════════════════
-          5. AVAILABLE JOBS FEED (Nearby)
-      ══════════════════════════════ */}
-      <div className="px-5 mb-5">
-        <div className="flex justify-between items-center mb-3">
-          <div className="flex items-center gap-2">
-            <h2
-              className="text-[14px] font-black"
-              style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}
-            >
-              Available Jobs Nearby [{nearbyJobs.length}]
-            </h2>
-            <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full bg-green-500/20 text-green-400">
-              LIVE
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={fetchNearbyJobs}
-            className="text-[11px] font-bold text-[#FF6B00]"
-          >
-            Refresh 🔄
-          </button>
-        </div>
-
-        {nearbyJobs.length === 0 ? (
-          <div
-            className="rounded-[22px] p-6 text-center border"
-            style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
-          >
-            <span className="text-[32px] block mb-2">{isOnline ? "🔍" : "💤"}</span>
-            <p className="text-[14px] font-black" style={{ color: "var(--text-1)" }}>
-              {isOnline ? "Searching for new customer bookings..." : "You're currently offline"}
-            </p>
-            <p className="text-[11px] font-medium text-gray-400 mt-0.5">
-              {isOnline
-                ? "Jobs within your radius will appear automatically"
-                : "Switch the online toggle above to receive nearby job alerts"}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {nearbyJobs.map((job) => {
-              const icon = tradeIcons[job.trade] || "🔧";
-              return (
-                <div
-                  key={job.id}
-                  className="rounded-[20px] p-4 border transition-all active:scale-[0.99]"
-                  style={{
-                    background: "var(--bg-card)",
-                    borderColor: "var(--border-2)",
-                    boxShadow: "var(--shadow-sm)",
-                  }}
-                >
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-[14px] bg-[#FF6B00]/10 text-[20px] flex items-center justify-center">
-                        {icon}
-                      </div>
-                      <div>
-                        <h3 className="text-[13px] font-extrabold" style={{ color: "var(--text-1)" }}>
-                          {job.problem_type?.replace(/_/g, " ") || job.description || "Service Call"}
-                        </h3>
-                        <p className="text-[10px] font-medium text-gray-400 truncate max-w-[180px]">
-                          📍 {job.address || job.landmark || "Customer location"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <p
-                        className="text-[15px] font-black text-green-600 dark:text-green-400"
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      >
-                        {formatPrice(job.estimated_price || 299)}
-                      </p>
-                      <p className="text-[9px] font-bold text-gray-400">
-                        ~{job.duration_min || 45} mins
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800">
-                    <span className="text-[10px] font-bold text-amber-500">
-                      ⚡ Instant Dispatch Available
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const simulatedAlert: JobAlert = {
-                          id: job.id,
-                          trade: job.trade,
-                          tradeIcon: icon,
-                          problem: job.problem_type?.replace(/_/g, " ") || "Service Call",
-                          distance: 1.5,
-                          eta: 6,
-                          earnings: job.estimated_price || 350,
-                          hirerRating: 4.8,
-                          hirerName: "Customer",
-                          duration: `${job.duration_min || 45} mins`,
-                          isEmergency: job.urgency === "emergency",
-                          address: job.address || "Nearby Customer Address",
-                        };
-                        setActiveJobAlert(simulatedAlert);
-                      }}
-                      className="px-4 py-1.5 rounded-full bg-[#FF6B00] text-white text-[11px] font-black active:scale-95 shadow-md"
-                    >
-                      View & Accept →
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <section className="mx-5 mb-6 p-5 rounded-2xl" style={{background:"var(--bg-card)"}} aria-live="polite">
+        <h2 className="font-bold">Job requests</h2>
+        <p className="text-sm mt-2">{isOnline ? alertNotice : "Go online to receive requests near your location."}</p>
+      </section>
 
       {/* ══════════════════════════════
           QUICK SHORTCUTS

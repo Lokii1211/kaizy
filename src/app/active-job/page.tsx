@@ -140,7 +140,7 @@ export default function ActiveJobPage() {
       } catch {}
 
       // 2. Fetch booking status from API
-      let apiData: { id?: string; status?: string; otp?: string; hirer_id?: string; total_amount?: number; worker_id?: string } | null = null;
+      let apiData: { job?:{address?:string;trade?:string;problem_type?:string};job_id?:string;id?: string; status?: string; otp?: string; hirer_id?: string; total_amount?: number; worker_id?: string } | null = null;
 
       try {
         const bookingId = activeJob?.bookingId || activeJob?.jobId;
@@ -163,30 +163,30 @@ export default function ActiveJobPage() {
       }
 
       // 3. No data at all — leave job as null for empty state
-      if (!activeJob && !apiData?.id) {
+      if (!apiData?.id || apiData.status==="cancelled") {
         setDataLoading(false);
         return;
       }
 
       // 4. Build job object from combined data
-      const jobId = activeJob?.bookingId || activeJob?.jobId || apiData?.id || "";
-      const trade = activeJob?.trade || bookedWorker?.trade || "general";
+      const jobId=apiData.job_id || activeJob?.jobId || apiData.id;
+      const trade = apiData.job?.trade || activeJob?.trade || bookedWorker?.trade || "general";
       const amount = apiData?.total_amount || activeJob?.pricing?.total || activeJob?.pricing?.finalPrice || 0;
       const commissionRate = 0.02;
       const commission = amount >= 250 ? Math.max(5, Math.round(amount * commissionRate)) : 0;
 
       setJob({
         id: jobId,
-        bookingId: activeJob?.bookingId || apiData?.id || jobId,
+        bookingId: apiData.id,
         trade,
         tradeIcon: tradeIcons[trade.toLowerCase()] || "🔧",
-        problem: activeJob?.problem || "Service requested",
+        problem: apiData.job?.problem_type || activeJob?.problem || "Service requested",
         hirerName: "Customer",
         hirerPhone: "",
-        hirerRating: 4.5,
-        address: bookingLocation?.address || "Customer location",
+        hirerRating: 0,
+        address: apiData.job?.address || bookingLocation?.address || "Customer location",
         distance: "Nearby",
-        eta: "~10 min",
+        eta: "—",
         amount,
         commission,
         netEarning: amount - commission,
@@ -248,36 +248,20 @@ export default function ActiveJobPage() {
       try {
         // Start tracking session when going en_route
         if (next === "en_route" && job.bookingId) {
-          navigator.geolocation?.getCurrentPosition(pos => {
-            fetch("/api/tracking", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                action: "start",
-                bookingId: job.bookingId,
-                workerLat: pos.coords.latitude,
-                workerLng: pos.coords.longitude,
-              }),
-            }).catch(() => {});
-          }, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+          const pos=await new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:8000}));
+          const start=await fetch("/api/tracking",{method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({action:"start",bookingId:job.bookingId,workerLat:pos.coords.latitude,workerLng:pos.coords.longitude})});
+          if(!start.ok || !(await start.json()).success) throw Error();
         }
-
-        // Mark complete in tracking API
-        if (next === "completed" && job.bookingId) {
-          await fetch("/api/tracking", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "complete", bookingId: job.bookingId }),
-          });
-        }
-
-        await fetch("/api/bookings/status", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ booking_id: job.bookingId, job_id: job.id, status: next }),
+        const response=await fetch("/api/bookings/status", {
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({booking_id:job.bookingId,status:next})
         });
-      } catch (err) {
-        console.error("[active-job] Status update error:", err);
+        if(!response.ok || !(await response.json()).success) throw Error();
+      } catch {
+        setStatusUpdating(false);
+        alert("Update not confirmed. Check your location permission and connection, then retry.");
+        return;
       }
 
       setStatus(next);

@@ -10,6 +10,8 @@ import { useState, useEffect, useCallback } from "react";
 // ============================================================
 
 export interface JobAlert {
+  secondsLeft?:number;
+  scheduledFor?:string|null;
   id: string;
   trade: string;
   tradeIcon: string;
@@ -31,7 +33,7 @@ interface JobAlertOverlayProps {
 }
 
 export default function JobAlertOverlay({ alert, onAccept, onDecline }: JobAlertOverlayProps) {
-  const [timeLeft, setTimeLeft] = useState(45);
+  const [timeLeft, setTimeLeft] = useState(Math.min(45,alert.secondsLeft ?? 45));
   const [declining, setDeclining] = useState(false);
 
   // 45-second countdown
@@ -151,7 +153,7 @@ export default function JobAlertOverlay({ alert, onAccept, onDecline }: JobAlert
             </div>
             <div className="flex-1">
               <p className="text-[11px] font-bold" style={{ color: "var(--text-1)" }}>{alert.hirerName}</p>
-              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>⭐ {alert.hirerRating} · ~{alert.duration}</p>
+              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>{alert.hirerRating ? "★ "+alert.hirerRating : "New customer"} · {alert.scheduledFor ? new Date(alert.scheduledFor).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}) : "Now"}</p>
             </div>
           </div>
           <div className="mt-3 flex items-start gap-2">

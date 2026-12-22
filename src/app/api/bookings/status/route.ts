@@ -66,8 +66,7 @@ export async function GET(req: NextRequest) {
         .from('bookings')
         .select(`
           id, status, worker_id, hirer_id, job_id, total_amount, otp, payment_status, created_at,
-          worker_diagnosis, quoted_amount, parts_cost, complexity_level, total_quoted,
-          worker_profiles!bookings_worker_id_fkey(upi_id, users!worker_profiles_user_id_fkey(name))
+          worker_diagnosis, worker_quote, parts_cost, scheduled_for
         `)
         .eq('id', id)
         .single();
@@ -79,11 +78,18 @@ export async function GET(req: NextRequest) {
         if (!isHirer && jwtPayload.sub !== raw.worker_id) {
           return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
         }
+        const [{data:worker},{data:profile},{data:job}] = await Promise.all([
+          supabaseAdmin.from("users").select("name").eq("id",raw.worker_id).maybeSingle(),
+          supabaseAdmin.from("worker_profiles").select("upi_id").eq("id",raw.worker_id).maybeSingle(),
+          supabaseAdmin.from("jobs").select("trade,address,problem_type,latitude,longitude").eq("id",raw.job_id).maybeSingle()
+        ]);
         const enriched = {
+          job,
+          quoted_amount:raw.worker_quote,
           ...raw,
           otp: isHirer ? raw.otp : undefined,
-          worker_upi_id: raw.worker_profiles?.upi_id || null,
-          worker_name: raw.worker_profiles?.users?.name || null
+          worker_upi_id: profile?.upi_id || null,
+          worker_name: worker?.name || null
         };
         return NextResponse.json({ success: true, data: enriched });
       }
@@ -138,7 +144,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid status" }, { status: 400 });
     }
 
-    const id = booking_id || job_id;
+    let id = booking_id || job_id;
     if (!id) {
       return NextResponse.json({ success: false, error: "Job ID or Booking ID required" }, { status: 400 });
     }
@@ -153,7 +159,7 @@ export async function POST(req: NextRequest) {
     // cancellation is either party. Fail closed.
     const { data: partyBooking } = await supabaseAdmin
       .from("bookings")
-      .select("id, worker_id, hirer_id, jobs(hirer_id)")
+      .select("id, job_id, status, worker_id, hirer_id, jobs(hirer_id)")
       .or(`id.eq.${id},job_id.eq.${id}`)
       .limit(1)
       .maybeSingle();
@@ -171,10 +177,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can set this status" }, { status: 403 });
     }
 
-    const updateData: Record<string, unknown> = {
-      status,
-      [`${status}_at`]: new Date().toISOString(),
+    id=partyBooking.id;
+    if(status===partyBooking.status) return NextResponse.json({success:true,status});
+    const transitions:Record<string,string[]> = {
+      accepted:["en_route","cancelled"],en_route:["arrived","cancelled"],
+      arrived:["in_progress","cancelled"],in_progress:["completed"]
     };
+    if(!transitions[partyBooking.status]?.includes(status)) return NextResponse.json({success:false,error:"Invalid booking transition"},{status:409});
+    if(status==="in_progress"){
+      const {data:session}=await supabaseAdmin.from("tracking_sessions").select("status")
+        .eq("booking_id",id).eq("worker_id",jwt.sub).maybeSingle();
+      if(session?.status!=="working") return NextResponse.json({success:false,error:"Verify the customer OTP first"},{status:409});
+    }
+    const timestamp:Record<string,string>={en_route:"departed_at",arrived:"arrived_at",in_progress:"started_at",completed:"completed_at",cancelled:"cancelled_at"};
+    const updateData:Record<string,unknown>={status,[timestamp[status]]:new Date().toISOString()};
+    const {data:changed,error:changeError}=await supabaseAdmin.from("bookings").update(updateData)
+      .eq("id",id).eq("status",partyBooking.status).select("id").maybeSingle();
+    if(changeError || !changed) return NextResponse.json({success:false,error:"Status did not change. Refresh and retry."},{status:409});
+    if(["arrived","completed"].includes(status)){
+      await supabaseAdmin.from("tracking_sessions").update({status,[timestamp[status]]:updateData[timestamp[status]]}).eq("booking_id",id);
+    }
 
     if (status === "completed") {
       updateData.completed_at = new Date().toISOString();
@@ -182,7 +204,7 @@ export async function POST(req: NextRequest) {
       try {
         const { data: booking } = await supabaseAdmin
           .from("bookings")
-          .select("worker_id, hirer_price, worker_price, total_amount")
+          .select("worker_id, hirer_price, total_amount")
           .eq("id", id)
           .single();
 
@@ -200,19 +222,7 @@ export async function POST(req: NextRequest) {
             }).eq("id", booking.worker_id);
           }
 
-          // Commission ledger (table may not exist yet — ignore error)
-          const jobAmount = booking.total_amount || booking.worker_price || booking.hirer_price || 0;
-          if (jobAmount >= 250) {
-            const commission = Math.max(5, Math.round(jobAmount * 0.02));
-            supabaseAdmin.from("commission_ledger").insert({
-              worker_id: booking.worker_id,
-              booking_id: id,
-              job_amount: jobAmount,
-              commission_amount: commission,
-              paid: false,
-              created_at: new Date().toISOString(),
-            }).then(undefined, () => {/* table may not exist */});
-          }
+          // Payment settlement owns the commission ledger.
         }
       } catch (e) {
         console.error("[completion handler]", e);
@@ -225,7 +235,7 @@ export async function POST(req: NextRequest) {
         try {
           const { data: booking } = await supabaseAdmin
             .from("bookings").select("worker_id, status").eq("id", id).single();
-          if (booking?.worker_id && ["accepted", "en_route", "arrived"].includes(booking.status)) {
+          if (booking?.worker_id && ["accepted", "en_route", "arrived"].includes(partyBooking.status)) {
             const { data: wp } = await supabaseAdmin
               .from("worker_profiles").select("kaizy_score").eq("id", booking.worker_id).single();
             if (wp) {
@@ -240,29 +250,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Try updating bookings table first
-    const { error: bookingError } = await supabaseAdmin
-      .from("bookings")
-      .update(updateData)
-      .eq("id", id);
-
-    // If booking update failed (e.g. job_id was passed), try updating by job_id
-    if (bookingError) {
-      const { error: jobError } = await supabaseAdmin
-        .from("bookings")
-        .update(updateData)
-        .eq("job_id", id);
-
-      if (jobError) {
-        console.error("[status update]", jobError);
-      }
+    if(partyBooking.job_id && ["completed","in_progress","cancelled"].includes(status)){
+      await supabaseAdmin.from("jobs").update({status}).eq("id",partyBooking.job_id);
     }
-
-    // Also update the job status
-    await supabaseAdmin
-      .from("jobs")
-      .update({ status })
-      .eq("id", job_id || id);
 
     return NextResponse.json({ success: true, status, message: `Status → ${status}` });
   } catch (error) {
