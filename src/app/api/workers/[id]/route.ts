@@ -130,7 +130,7 @@ export async function GET(
 
         if (rawReviews && rawReviews.length > 0) {
           rawReviews.forEach((r) => {
-            const star = Math.min(5, Math.max(1, Math.round(Number(r.rating) || 5)));
+            const star = Math.min(5, Math.max(1, Math.round(Number(r.rating) || 0)));
             ratingCounts[star] = (ratingCounts[star] || 0) + 1;
 
             const allTags = [...(r.tags || []), ...(r.positive_tags || [])];
@@ -155,10 +155,10 @@ export async function GET(
               id: r.id,
               name: reviewerObj?.name || "Verified Customer",
               avatar: reviewerObj?.profile_photo || null,
-              rating: Number(r.rating) || 5,
-              comment: r.comment || "Great job, very professional and arrived on time!",
+              rating: Number(r.rating) || 0,
+              comment: r.comment || "",
               date: dateLabel,
-              tags: r.tags || r.positive_tags || ["On time", "Clean work"],
+              tags: r.tags || r.positive_tags || [],
             };
           });
         }
@@ -194,11 +194,11 @@ export async function GET(
       jobs_done: worker.total_jobs || worker.jobs_completed || 0,
       completion_rate: worker.completion_rate ?? 0,
       kaizy_score: worker.kaizy_score || 0,
-      verification_lvl: Number(worker.verification_lvl) || (worker.aadhaar_verified ? 2 : 1),
+      verification_lvl: Number(worker.verification_lvl) || (worker.aadhaar_verified ? 2 : 0),
       verified: Boolean(worker.aadhaar_verified || (worker.verification_lvl && worker.verification_lvl >= 1)),
       aadhaar_verified: Boolean(worker.aadhaar_verified),
       cert_verified: Boolean(worker.cert_verified),
-      is_online: Boolean(worker.is_online),
+      is_online: Boolean(worker.is_online && worker.is_available),
       avail_days: worker.avail_days || ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
       avail_from: worker.shift_start || "08:00",
       avail_to: worker.shift_end || "20:00",

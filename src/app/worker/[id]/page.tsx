@@ -55,6 +55,7 @@ export default function WorkerProfilePage() {
   const [showAllReviews, setShowAllReviews] = useState(false);
 
   useEffect(() => {
+    if(new URLSearchParams(window.location.search).get("schedule")==="1") setShowSchedule(true);
     const fetchProfile = async () => {
       try {
         const res = await fetch(`/api/workers/${workerId}`);
@@ -96,8 +97,7 @@ export default function WorkerProfilePage() {
     </div>
   );
 
-  const visitCharge = worker.distance <= 3 ? 49 : worker.distance <= 7 ? 79 : 129;
-  const lowestPrice = Math.min(...worker.services.map(s => s.price));
+  const lowestPrice = Math.min(...worker.services.map(s => s.price).filter(n=>n>0));
 
   // Date options for scheduling
   const dateOptions = Array.from({ length: 7 }, (_, i) => {
@@ -124,7 +124,7 @@ export default function WorkerProfilePage() {
         rating: worker.rating, distance: worker.distance,
       }));
     } catch {}
-    router.push(`/booking?workerId=${worker.id}&mode=instant`);
+    router.push(`/booking?workerId=${worker.id}&trade=${encodeURIComponent(worker.trade)}&mode=instant`);
   };
 
   const handleScheduleConfirm = () => {
@@ -136,14 +136,13 @@ export default function WorkerProfilePage() {
         time: selectedTime, trade: worker.trade,
       }));
     } catch {}
-    router.push(`/booking?workerId=${worker.id}&mode=scheduled&date=${dateOptions[selectedDate].full}&time=${selectedTime}`);
+    const slot=new Date(dateOptions[selectedDate].full);
+    slot.setHours(Number(selectedTime.split(":")[0])%12+(selectedTime.endsWith("PM")?12:0),0,0,0);
+    if(slot.getTime()<=Date.now()) { alert("Choose a future time."); return; }
+    router.push("/booking?"+new URLSearchParams({workerId:worker.id,trade:worker.trade,mode:"scheduled",slot:slot.toISOString()}));
   };
 
-  // Rating breakdown
-  const ratingBreakdown = [
-    { stars: 5, pct: 89 }, { stars: 4, pct: 8 },
-    { stars: 3, pct: 2 }, { stars: 2, pct: 1 }, { stars: 1, pct: 0 },
-  ];
+  const ratingBreakdown = [5,4,3,2,1].map(stars=>({stars,pct:Math.round(100*worker.reviews.filter(r=>Math.round(r.rating)===stars).length/Math.max(1,worker.reviews.length))}));
 
   return (
     <div className="min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
@@ -210,7 +209,7 @@ export default function WorkerProfilePage() {
                style={{ background: worker.is_online ? "var(--success)" : "var(--text-3)" }} />
           <span className="text-[11px] font-semibold"
                 style={{ color: worker.is_online ? "var(--success)" : "var(--text-3)" }}>
-            {worker.is_online ? "Available right now" : `Next available: ${worker.available_from}`}
+            {worker.is_online ? "Available right now" : `Offline`}
           </span>
         </div>
       </div>
@@ -218,10 +217,10 @@ export default function WorkerProfilePage() {
       {/* ═══ STATS BAR (4 tiles) ═══ */}
       <div className="grid grid-cols-4 gap-2 px-5 mt-5">
         {[
-          { label: "RATING", val: `★ ${worker.rating.toFixed(1)}`, sub: `${worker.jobs_done} reviews`, color: "var(--warning)" },
+          { label: "RATING", val: `★ ${worker.rating.toFixed(1)}`, sub: `${worker.reviews.length} reviews`, color: "var(--warning)" },
           { label: "JOBS", val: `${worker.jobs_done}+`, sub: "Completed", color: "var(--brand)" },
           { label: "SUCCESS", val: `${worker.completion_rate}%`, sub: "Reliability", color: "var(--success)" },
-          { label: "DISTANCE", val: `${worker.distance} km`, sub: "Away", color: "#3B82F6" },
+          { label: "DISTANCE", val: "—", sub: "At booking", color: "#3B82F6" },
         ].map(s => (
           <div key={s.label} className="rounded-[16px] p-3 text-center"
                style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-sm)" }}>
@@ -259,16 +258,7 @@ export default function WorkerProfilePage() {
               </p>
             </div>
           ))}
-          {/* Visit charge */}
-          <div className="flex items-center justify-between px-4 py-3"
-               style={{ background: "var(--bg-surface)" }}>
-            <span className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>
-              + Visit charge ({VISIT_CHARGES.find(v => worker.distance <= parseInt(v.range))?.range || "7+ km"})
-            </span>
-            <span className="text-[11px] font-bold" style={{ color: "var(--text-2)", fontFamily: "'JetBrains Mono', monospace" }}>
-              {formatPrice(visitCharge)}
-            </span>
-          </div>
+          <p className="p-3 text-sm">Visit charge depends on the service address.</p>
         </div>
         <p className="text-[9px] mt-2 font-medium" style={{ color: "var(--text-3)" }}>
           Final price quoted after seeing the problem. You approve before work starts.
@@ -293,7 +283,7 @@ export default function WorkerProfilePage() {
                   <span key={s} className="text-[12px]" style={{ color: s <= Math.round(worker.rating) ? "#F59E0B" : "var(--text-3)" }}>★</span>
                 ))}
               </div>
-              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>{worker.jobs_done} reviews</p>
+              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>{worker.reviews.length} reviews</p>
             </div>
             <div className="flex-1 space-y-1">
               {ratingBreakdown.map(r => (
@@ -308,15 +298,6 @@ export default function WorkerProfilePage() {
             </div>
           </div>
 
-          {/* Review tags */}
-          <div className="flex flex-wrap gap-1.5 mt-3">
-            {["On time", "Clean work", "Polite", "Fair price", "Professional"].map(tag => (
-              <span key={tag} className="text-[9px] font-bold px-2.5 py-1 rounded-full"
-                    style={{ background: "var(--success-tint)", color: "var(--success)" }}>
-                ✓ {tag}
-              </span>
-            ))}
-          </div>
         </div>
 
         {/* Individual reviews */}
@@ -407,7 +388,7 @@ export default function WorkerProfilePage() {
            style={{ background: "var(--bg-app)", borderTop: "1px solid rgba(255,255,255,0.04)" }}>
         <div className="flex-1">
           <p className="text-[16px] font-black" style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono', monospace" }}>
-            ₹{lowestPrice}
+            {Number.isFinite(lowestPrice)?formatPrice(lowestPrice):"Ask for quote"}
           </p>
           <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>starting price</p>
         </div>

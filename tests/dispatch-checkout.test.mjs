@@ -177,3 +177,85 @@ for (const [count,error,status] of [[0,null,200],[5,null,200],[null,true,503]]) 
     if(status === 200) assert.equal((await result.json()).data.onlineCount,count);
   });
 }
+
+const target='11111111-1111-4111-8111-111111111111';
+const other='22222222-2222-4222-8222-222222222222';
+async function dispatch(overrides={},fail='',role='hirer'){
+  const writes=[], pushed=[];
+  const db={
+    rpc(name,params){
+      assert.equal(name,"get_nearby_workers");
+      assert.equal(params.user_lat,13.0827);
+      return {data:[other,target].map(id=>({id,distance_km:2,avg_rating:4,eta_minutes:4})),error:fail==='lookup'};
+    },
+    from(table){
+      return {
+        insert(value){writes.push([table,value]);return this;},
+        update(value){writes.push([table,value]);return this;},
+        eq(){return this;},neq(){return this;},gte(){return this;},
+        lte(){return {count:fail==='busy'?1:0};},
+        upsert(){return {error:fail==='session'};},
+        select(){return table==='job_alerts'?{data:[{id:'alert',worker_id:target}],error:fail==='alert'}:this;},
+        single(){return {data:{id:'job',name:'Customer'}};}
+      };
+    }
+  };
+  const api=load('src/app/api/jobs/create/route.ts',{
+    'next/server':{NextResponse:Response},
+    '@/lib/supabase':{supabaseAdmin:db,calculateJobPricing:async()=>({workerCharge:350})},
+    '@/lib/auth':{getUserFromRequest:async()=>({sub:'customer',userType:role})},
+    '@/lib/rateLimit':{rateLimits:{jobCreate:()=>({allowed:true})},getClientIP:()=>''},
+    '@/lib/push-server':{createNotification:async id=>{pushed.push(id);}}
+  });
+  const response=await api.POST({json:async()=>({trade:'plumber',workerId:target,lat:13.0827,lng:80.2707,...overrides})});
+  return {writes,pushed,status:response.status,result:await response.json()};
+}
+test('dispatch preserves service location, future slot and only the chosen worker',async()=>{
+  const scheduledFor=new Date(Date.now()+86400000).toISOString();
+  const {writes,pushed,status,result}=await dispatch({scheduledFor});
+  assert.equal(status,200);
+  assert.equal(result.data.workersNotified,1);
+  assert.deepEqual(pushed,[target]);
+  assert.equal(writes[0][1].scheduled_for,scheduledFor);
+  assert.equal(writes[0][1].latitude,13.0827);
+  assert.deepEqual(writes[1][1].map(row=>row.worker_id),[target]);
+});
+for(const [name,body,fail,role,expected] of [
+  ['invalid coordinates',{lat:91},'','hirer',400],
+  ['past date',{scheduledFor:'2000-01-01'},'','hirer',400],
+  ['missing selection',{workerId:''},'','hirer',400],
+  ['unavailable worker',{workerId:'33333333-3333-4333-8333-333333333333'},'','hirer',409],
+  ['worker account',{},'','worker',403],
+  ['lookup outage',{},'lookup','hirer',503],
+  ['slot conflict',{scheduledFor:new Date(Date.now()+86400000).toISOString()},'busy','hirer',409]
+]){
+  test('no dispatch on '+name,async()=>{
+    const {status,writes,pushed}=await dispatch(body,fail,role);
+    assert.equal(status,expected);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(pushed,[]);
+  });
+}
+for(const failure of ['alert','session']){
+  test('failed '+failure+' write cancels request without pushing',async()=>{
+    const {status,writes,pushed}=await dispatch({},failure);
+    assert.equal(status,503);
+    assert.equal(writes.at(-1)[1].status,'cancelled');
+    assert.deepEqual(pushed,[]);
+  });
+}
+for(const found of [true,false]){
+  test('cancel pending job checks owner and searching state, changed='+!found,async()=>{
+    const filters=[];
+    const query={update(){return this;},eq(k,v){filters.push([k,v]);return this;},select(){return this;},
+      maybeSingle(){return {data:found?{id:'job'}:null};},in(){return this;}};
+    const api=load('src/app/api/bookings/cancel/route.ts',{
+      'next/server':{NextResponse:Response},'@/lib/supabase':{supabaseAdmin:{from:()=>query}},
+      '@/lib/push-server':{},'@/lib/auth':{getUserFromRequest:async()=>({sub:'customer',userType:'hirer'})},
+      '@/lib/rateLimit':{rateLimits:{booking:()=>({allowed:true})},getClientIP:()=>''}
+    });
+    const res=await api.POST({json:async()=>({jobId:'job'})});
+    assert.equal(res.status,found?200:409);
+    assert.deepEqual(filters.slice(0,3),[['id','job'],['hirer_id','customer'],['status','searching']]);
+  });
+}

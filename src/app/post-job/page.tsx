@@ -64,9 +64,14 @@ export default function PostJobPage() {
 
   const handlePostJob = async () => {
     if (!selectedTrade) return;
+    if (!gpsLat || !gpsLng) { setPostError("Allow GPS before posting or use Book to enter an address."); return; }
     setPosting(true);
     setPostError("");
     try {
+      const slot = new Date();
+      slot.setDate(slot.getDate()+dates.indexOf(selectedDate));
+      slot.setHours(parseInt(selectedTime)%12+(selectedTime.endsWith("PM")?12:0),0,0,0);
+      if(mode==="scheduled" && slot.getTime()<=Date.now()){setPostError("Choose a future time.");return;}
       const res = await fetch("/api/jobs/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -74,24 +79,25 @@ export default function PostJobPage() {
           trade: selectedTrade,
           problemType: description ? "custom" : "general",
           description: description || `${trades.find(t => t.id === selectedTrade)?.name} job`,
-          lat: gpsLat || 11.0168,
-          lng: gpsLng || 76.9558,
+          lat: gpsLat,
+          lng: gpsLng,
           address: location,
           isEmergency: false,
           budget: budget ? parseFloat(budget) : undefined,
           jobType: mode,
+          scheduledFor: mode==="scheduled"?slot.toISOString():undefined,
           scheduledDate: mode === "scheduled" ? selectedDate : undefined,
           scheduledTime: mode === "scheduled" ? selectedTime : undefined,
           duration: mode === "project" ? duration : undefined,
         }),
       });
       const json = await res.json();
-      if (json.success) {
-        setJobId(json.data?.jobId || json.data?.id || `JOB-${Date.now()}`);
+      if (json.success && json.data?.jobId && json.data?.workersNotified > 0) {
+        setJobId(json.data.jobId);
         setWorkersNotified(json.data?.workersNotified || 0);
         setIsPosted(true);
       } else {
-        setPostError(json.error || "Failed to post job. Please try again.");
+        setPostError(json.error || json.data?.message || "Failed to post job. Please try again.");
       }
     } catch {
       setPostError("Network error. Please check your connection.");
@@ -100,7 +106,7 @@ export default function PostJobPage() {
     }
   };
 
-  const dates = ["Today", "Tomorrow", "Wed 19", "Thu 20", "Fri 21", "Sat 22", "Sun 23"];
+  const dates = Array.from({length:7},(_,i)=>i===0?"Today":i===1?"Tomorrow":new Date(Date.now()+i*86400000).toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"}));
   const times = ["8 AM", "9 AM", "10 AM", "11 AM", "12 PM", "2 PM", "3 PM", "4 PM", "5 PM"];
   const durations = ["1 day", "2 days", "3 days", "1 week", "2 weeks", "1 month", "Custom"];
 
@@ -213,23 +219,11 @@ export default function PostJobPage() {
         {/* Describe */}
         <div className="rounded-[18px] p-5" style={{ background: "var(--bg-card)" }}>
           <p className="text-[10px] font-bold uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>Describe the job</p>
-          <button onClick={() => setIsRecording(!isRecording)}
-                  className="w-full flex items-center justify-center gap-2 py-3.5 rounded-[14px] mb-3 transition-all active:scale-[0.98]"
-                  style={{
-                    background: isRecording ? "var(--danger)" : "var(--brand-tint)",
-                    color: isRecording ? "#fff" : "var(--brand)",
-                  }}>
-            <span className="text-[14px]">🎤</span>
-            <span className="text-[11px] font-bold">{isRecording ? "Recording... Tap to stop" : "Describe in voice (Hindi/Tamil/English)"}</span>
-          </button>
           <textarea value={description} onChange={e => setDescription(e.target.value)}
                     placeholder="e.g., Kitchen tap is leaking, need urgent repair..."
                     className="w-full rounded-[14px] p-3.5 text-[12px] font-medium outline-none resize-none h-20"
                     style={{ background: "var(--bg-surface)", color: "var(--text-1)" }} />
-          <button className="flex items-center gap-2 mt-3 text-[10px] font-bold active:scale-95 transition-transform"
-                  style={{ color: "var(--brand)" }}>
-            📷 Add problem photo / video
-          </button>
+          
         </div>
 
         {/* Location */}

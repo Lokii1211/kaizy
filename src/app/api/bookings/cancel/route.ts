@@ -27,6 +27,14 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { bookingId, reason } = body;
 
+    if (!bookingId && body.jobId && jwt.userType==="hirer") {
+      // Guard the transition on the job row that worker acceptance locks.
+      const {data,error}=await supabaseAdmin.from("jobs").update({status:"cancelled"})
+        .eq("id",body.jobId).eq("hirer_id",jwt.sub).eq("status","searching").select("id").maybeSingle();
+      if(error || !data) return NextResponse.json({success:false,error:"Request changed. Check My bookings."},{status:409});
+      await supabaseAdmin.from("job_alerts").update({status:"expired"}).eq("job_id",data.id).in("status",["sent","pending"]);
+      return NextResponse.json({success:true});
+    }
     if (!bookingId) {
       return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
     }

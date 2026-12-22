@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin, findNearbyWorkers, calculateJobPricing } from '@/lib/supabase';
+import { supabaseAdmin, calculateJobPricing } from '@/lib/supabase';
 import { createNotification } from '@/lib/push-server';
 import { getUserFromRequest } from '@/lib/auth';
 import { rateLimits, getClientIP } from '@/lib/rateLimit';
@@ -26,10 +26,11 @@ export async function POST(req: NextRequest) {
     if (!jwtPayload?.sub) {
       return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
+    if (jwtPayload.userType !== "hirer") return NextResponse.json({success:false,error:"Customer account required"},{status:403});
     const hirerId = jwtPayload.sub;
 
     const body = await req.json();
-    const { trade, problemType, lat, lng, address, description, isEmergency, scheduledFor } = body;
+    const { workerId, trade, problemType, lat, lng, address, description, isEmergency, scheduledFor } = body;
 
     // Validate scheduled time if provided (must be in the future, within 7 days)
     let scheduledDate: Date | null = null;
@@ -41,8 +42,28 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (!trade || !lat || !lng) {
+    if (typeof trade !== "string" || !/^[a-z0-9_ -]{1,60}$/i.test(trade) || !trade.trim() ||
+        !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180 || (!lat && !lng) ||
+        (workerId !== undefined && (typeof workerId !== "string" || !/^[a-f0-9-]{36}$/i.test(workerId)))) {
       return NextResponse.json({ success: false, error: 'Trade, latitude, longitude required' }, { status: 400 });
+    }
+
+    // Match the same active, available workers returned by discovery.
+    const {data: nearby,error: searchError} = await supabaseAdmin.rpc("get_nearby_workers", {
+      user_lat:lat, user_lng:lng, trade_filter:trade.trim().toLowerCase(), radius_km:isEmergency?15:10
+    });
+    if (searchError || !Array.isArray(nearby)) return NextResponse.json({success:false,error:"Worker lookup unavailable"},{status:503});
+    type Candidate = {id:string;name:string;distance_km:number;avg_rating:number;eta_minutes:number};
+    const workers=(nearby as Candidate[]).filter(w=>!workerId || w.id===workerId)
+      .slice(0,isEmergency?10:5).map(w=>({...w,distance:Number(w.distance_km),eta:w.eta_minutes}));
+    if (workerId && !workers.length) return NextResponse.json({success:false,error:"This worker is unavailable here. Choose another worker."},{status:409});
+    if (workerId && scheduledDate) {
+      const time = scheduledDate.getTime();
+      const {count,error} = await supabaseAdmin.from("bookings").select("id",{count:"exact",head:true})
+        .eq("worker_id",workerId).neq("status","cancelled")
+        .gte("scheduled_for",new Date(time-7200000).toISOString()).lte("scheduled_for",new Date(time+7200000).toISOString());
+      if (error || count == null) return NextResponse.json({success:false,error:"Could not check availability"},{status:503});
+      if (count) return NextResponse.json({success:false,error:"Choose another time. This slot is unavailable."},{status:409});
     }
 
     // Calculate pricing
@@ -73,10 +94,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Failed to create job' }, { status: 500 });
     }
 
-    // Find nearby workers (wider radius for emergencies)
-    const searchRadius = isEmergency ? 15 : 5;
-    const workers = await findNearbyWorkers(trade, lat, lng, searchRadius, isEmergency ? 10 : 5);
-
     if (workers.length === 0) {
       await supabaseAdmin.from('jobs').update({ status: 'no_workers' }).eq('id', job.id);
       return NextResponse.json({
@@ -98,7 +115,7 @@ export async function POST(req: NextRequest) {
       const { data: hirerUser } = await supabaseAdmin.from('users').select('name').eq('id', hirerId).single();
       hirerName = hirerUser?.name || '';
     }
-    await supabaseAdmin.from('dispatch_sessions').upsert({
+    const {error:sessionError} = await supabaseAdmin.from('dispatch_sessions').upsert({
       job_id: job.id,
       trade: trade.toLowerCase(),
       urgency: isEmergency ? 'emergency' : 'normal',
@@ -115,19 +132,28 @@ export async function POST(req: NextRequest) {
       expires_at: sessionExpiresAt,
     }, { onConflict: 'job_id' });
 
+    async function failDispatch() {
+      await supabaseAdmin.from("jobs").update({status:"cancelled"}).eq("id",job.id).eq("status","searching");
+      return NextResponse.json({success:false,error:"Unable to send request. Please try again."},{status:503});
+    }
+    if (sessionError) return failDispatch();
+
     // Step 2: Insert job_alerts with correct column names (round, not dispatch_round)
     const expiresAt = new Date(Date.now() + 45000).toISOString();
-    const { data: insertedAlerts } = await supabaseAdmin
+    const { data: insertedAlerts, error: alertError } = await supabaseAdmin
       .from('job_alerts')
       .insert(workers.map((w) => ({
         job_id: job.id,
         worker_id: w.id,
+        distance_km: w.distance,
+        payout_amount: pricing.workerCharge,
         status: 'pending' as const,
         round: 1,
         expires_at: expiresAt,
       })))
       .select('id, worker_id');
 
+    if (alertError || insertedAlerts?.length !== workers.length) return failDispatch();
     const alertIdMap: Record<string, string> = {};
     for (const a of insertedAlerts || []) {
       alertIdMap[a.worker_id] = a.id;
@@ -141,7 +167,7 @@ export async function POST(req: NextRequest) {
         `${isEmergency ? '🆘 EMERGENCY' : '🔔 New Job'} · ₹${pricing.workerCharge}`,
         `${trade} · ${w.distance}km away · ${problemType || 'General help'}`,
         { jobId: job.id, alertId: alertIdMap[w.id], trade, distance: w.distance, earnings: pricing.workerCharge }
-      );
+      ).catch(() => console.warn("Push delivery unavailable"));
     }
 
     return NextResponse.json({
@@ -153,7 +179,7 @@ export async function POST(req: NextRequest) {
         pricing,
         expiresAt,
         workers: workers.map(w => ({
-          id: w.id, name: w.users?.name, distance: w.distance,
+          id: w.id, name: w.name, distance: w.distance,
           rating: Number(w.avg_rating), eta: w.eta,
         })),
         message: `${workers.length} workers notified. They have 45 seconds to respond.`,
