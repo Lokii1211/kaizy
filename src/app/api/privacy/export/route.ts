@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
 
     // Fetch all user records in parallel
     const [userRes, bookingsRes, reviewsRes, alertsRes] = await Promise.all([
-      supabase.from("users").select("*, worker_profiles(*)").eq("id", userId).maybeSingle(),
+      supabase.from("users").select("id,phone,name,email,profile_photo,user_type,city,area,language,created_at,worker_profiles(*)").eq("id", userId).maybeSingle(),
       supabase
         .from("bookings")
         .select("*, jobs(*)")
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       bookings_history: bookingsRes.data || [],
       reviews_given_and_received: reviewsRes.data || [],
       job_alerts_history: alertsRes.data || [],
-      dpdp_compliance: "Indian Digital Personal Data Protection (DPDP) Act 2023 compliant data export",
+
     };
 
     return NextResponse.json({

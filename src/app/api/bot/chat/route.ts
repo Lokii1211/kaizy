@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
 
     const [userRes, bookingsRes, earningsRes] = await Promise.all([
       userId
-        ? supabase.from("users").select("*, worker_profiles(*)").eq("id", userId).maybeSingle()
+        ? supabase.from("users").select("name,user_type,worker_profiles(is_online,trade_primary,avg_rating,total_jobs,kaizy_score)").eq("id", userId).maybeSingle()
         : Promise.resolve({ data: null }),
       userId
         ? supabase
@@ -76,12 +76,12 @@ Name: ${user?.name || "Friend"}
 Type: ${user?.user_type || "hirer"}
 ${
   user?.user_type === "worker"
-    ? `Trade: ${workerProfile?.trade_primary || workerProfile?.trade || "Technician"}
-KaazyScore: ${workerProfile?.kaizy_score || 850}/1000
+    ? `Trade: ${workerProfile?.trade_primary || "Technician"}
+KaizyScore: ${workerProfile?.kaizy_score ?? "unavailable"}/1000
 Online now: ${Boolean(workerProfile?.is_online)}
-Rating: ${workerProfile?.avg_rating || 4.9}⭐
-This month earnings: ₹${Math.round(earnings || 12450)}
-Total jobs done: ${workerProfile?.total_jobs || 38}
+Rating: ${workerProfile?.avg_rating ?? "unrated"}⭐
+Confirmed job totals over 30 days (not payout status): ${userId && earningsRes.data ? Math.round(earnings) : "unavailable"}
+Total jobs done: ${workerProfile?.total_jobs ?? 0}
 Recent jobs count: ${recentBookings.length}`
     : `Recent bookings count: ${recentBookings.length}
 Active booking: ${recentBookings[0] ? `${(recentBookings[0] as any)?.jobs?.trade || "service"} (${recentBookings[0].status})` : "None"}`
@@ -91,7 +91,7 @@ RULES:
 1. LANGUAGE: Respond strictly in ${targetLang}.
 2. LENGTH: Max 80 words per response. Be concise, actionable, and specific.
 3. If asked about payments, refunds, or disputes: reassure them and direct them to support@kaizy.in or WhatsApp support.
-4. If worker asks "how to get more jobs": give specific tips (maintain high KaazyScore, keep GPS online during peak hours 8-11am & 5-8pm, respond within 45s).
+4. If worker asks "how to get more jobs": give specific tips (maintain high KaizyScore, keep GPS online during peak hours 8-11am & 5-8pm, respond within 45s).
 5. If hirer asks "where is my worker": explain tracking status and ETA.
 6. Never share other users' private data or phone numbers without consent.`;
 
@@ -124,27 +124,15 @@ RULES:
       const lowerMsg = message.toLowerCase();
 
       if (lowerMsg.includes("job") || lowerMsg.includes("find")) {
-        if (language === "ta") {
-          replyText = `வணக்கம் ${user?.name || "நண்பா"}! உங்கள் பகுதியில் தற்போது 3 எமர்ஜென்சி வேலைகள் உள்ளன. உங்கள் GPS-ஐ ஆன் செய்து வைக்கவும்.`;
-        } else if (language === "hi") {
-          replyText = `नमस्ते ${user?.name || "भाई"}! आपके पास अभी 3 काम उपलब्ध हैं। अपना ऑनलाइन टॉगल चालू रखें और तुरंत अलर्ट पाएं।`;
-        } else if (language === "te") {
-          replyText = `నమస్కారం ${user?.name || "మిత్రమా"}! మీ ప్రాంతంలో 3 పనులు అందుబాటులో ఉన్నాయి. ఆన్‌లైన్‌లో ఉండండి.`;
-        } else {
-          replyText = `Hey ${user?.name || "there"}! I found 3 nearby requests in your trade. Toggle your GPS online on the dashboard to receive instant 45-second dispatch alerts!`;
-        }
-      } else if (lowerMsg.includes("earning") || lowerMsg.includes("money") || lowerMsg.includes("payout")) {
-        if (language === "ta") {
-          replyText = `உங்கள் இந்த மாத வருமானம் ₹${Math.round(earnings || 12450)}. அனைத்து கட்டணங்களும் உங்கள் UPI-க்கு 100% பாதுகாப்பாக அனுப்பப்படுகிறது.`;
-        } else if (language === "hi") {
-          replyText = `आपकी इस महीने की कुल कमाई ₹${Math.round(earnings || 12450)} है। आपका सारा पैसा सीधे UPI में सुरक्षित ट्रांसफर होता है।`;
-        } else {
-          replyText = `Your confirmed earnings this month stand at ₹${Math.round(earnings || 12450)}. Every job payout is protected in Kaizy escrow and released immediately on customer confirmation.`;
-        }
-      } else if (lowerMsg.includes("score") || lowerMsg.includes("kaazy")) {
-        replyText = `Your KaazyScore is ${workerProfile?.kaizy_score || 850}/1000 (Tier 1 Gold)! This unlocks instant payouts, priority 15km dispatch radar, and 0 security deposit.`;
-      } else if (lowerMsg.includes("payment") || lowerMsg.includes("escrow") || lowerMsg.includes("work")) {
-        replyText = `Kaizy uses a 3-stage transparent escrow: 1) ₹49 visit deposit reserves your slot, 2) Worker diagnoses and you approve the quote before work begins, 3) Remaining balance is paid only after you inspect the completed work!`;
+        replyText = ({
+          ta: "அருகிலுள்ள வேலைகளுக்கான அறிவிப்புகளைப் பெற டாஷ்போர்டில் ஆன்லைனில் இருங்கள்.",
+          hi: "काम के अलर्ट के लिए डैशबोर्ड पर ऑनलाइन रहें।",
+          te: "ఉద్యోగ అలర్ట్‌ల కోసం డ్యాష్‌బోర్డ్‌లో ఆన్‌లైన్‌లో ఉండండి.",
+        } as Record<string, string>)[language] || "Go online on your dashboard to receive nearby job alerts.";
+      } else if (/earning|money|payout|payment|escrow|work/.test(lowerMsg)) {
+        replyText = language === "ta" ? "கட்டண நிலையை உங்கள் முன்பதிவு அல்லது வருமானப் பக்கத்தில் பார்க்கவும்." : "Check the booking or earnings page for payment status.";
+      } else if (lowerMsg.includes("score")) {
+        replyText = workerProfile?.kaizy_score != null ? `Your KaizyScore is ${workerProfile.kaizy_score}/1000.` : "Your score is unavailable.";
       } else if (lowerMsg.includes("active") || lowerMsg.includes("booking") || lowerMsg.includes("worker")) {
         const activeTrade = (recentBookings[0] as any)?.jobs?.trade || "service";
         replyText = recentBookings[0]

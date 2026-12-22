@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
             profile_photo: w.profile_photo,
             trade: w.trade_primary || 'electrician',
             trade_primary: w.trade_primary || 'electrician',
-            rating: Number(w.avg_rating) || 4.8,
+            rating: Number(w.avg_rating) || 0,
             totalJobs: Number(w.total_jobs) || 0,
             verification_lvl: Number(w.verification_lvl) || 0,
             verified: Number(w.verification_lvl) >= 1,

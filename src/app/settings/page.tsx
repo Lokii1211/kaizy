@@ -66,14 +66,14 @@ export default function SettingsPage() {
   });
 
   // Worker Payment & UPI
-  const [upiId, setUpiId] = useState("worker@oksbi");
+  const [upiId, setUpiId] = useState("");
   const [showUpiModal, setShowUpiModal] = useState(false);
   const [newUpi, setNewUpi] = useState("");
 
   // Worker Pricing
   const [pricingList, setPricingList] = useState<WorkerPricingRow[]>([]);
   const [showPricingModal, setShowPricingModal] = useState(false);
-  const [savingPricing, setSavingPricing] = useState(false);
+
 
   // Worker Availability
   const [availDays, setAvailDays] = useState<string[]>(["mon", "tue", "wed", "thu", "fri", "sat"]);
@@ -104,19 +104,22 @@ export default function SettingsPage() {
     setTimeout(() => setToast(null), 3500);
   }, []);
 
+  async function saveProfile(fields: Record<string, unknown>) {
+    const response = await fetch("/api/auth/profile", {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(fields),
+    });
+    if (!response.ok || !(await response.json()).success) throw Error("Profile update failed");
+  }
+
   // ── 1. FETCH USER PROFILE & SETTINGS ──
   const fetchSettings = useCallback(async () => {
     try {
-      // Fetch user
-      const { data: userData } = await supabase
-        .from("users")
-        .select("*, worker_profiles(*)")
-        .limit(1)
-        .maybeSingle();
+      const me = await fetch("/api/auth/me", {cache:"no-store"});
+      const userData = me.ok ? (await me.json()).data : null;
 
       if (userData) {
         setName(userData.name || "User");
-        setPhone(userData.phone || "+919876543210");
+        setPhone(userData.phone || "");
         setPhotoUrl(userData.profile_photo || null);
         setSelectedLang(userData.language || "en");
 
@@ -124,18 +127,15 @@ export default function SettingsPage() {
           setNotifPrefs((prev) => ({ ...prev, ...userData.notification_prefs }));
         }
 
-        const wp = Array.isArray(userData.worker_profiles)
-          ? userData.worker_profiles[0]
-          : userData.worker_profiles;
-
+        const wp = userData.worker_profile;
         if (wp) {
-          setVerificationLvl(wp.verification_lvl || 1);
+          setVerificationLvl(wp.verification_lvl ?? 0);
           setAadhaarVerified(Boolean(wp.aadhaar_verified || wp.verification_lvl >= 2));
           setCertVerified(Boolean(wp.cert_verified));
-          setUpiId(wp.upi_id || "worker@oksbi");
-          if (wp.avail_days) setAvailDays(wp.avail_days);
-          if (wp.avail_from) setAvailFrom(wp.avail_from);
-          if (wp.avail_to) setAvailTo(wp.avail_to);
+          setUpiId(wp.upi_id || "");
+          if (wp.availability_days) setAvailDays(wp.availability_days);
+          if (wp.available_from) setAvailFrom(wp.available_from);
+          if (wp.available_to) setAvailTo(wp.available_to);
           setNightAvailable(Boolean(wp.night_available));
         }
       }
@@ -178,7 +178,7 @@ export default function SettingsPage() {
   const handleSaveProfile = async () => {
     setSavingProfile(true);
     try {
-      await supabase.from("users").update({ name, profile_photo: photoUrl }).eq("phone", phone);
+      await saveProfile({ name, profile_photo: photoUrl });
       setIsEditingProfile(false);
       showToast("Profile updated successfully ✓");
     } catch {
@@ -210,8 +210,8 @@ export default function SettingsPage() {
     setSelectedLang(langCode);
     localStorage.setItem("kaizy_lang", langCode);
     try {
-      await supabase.from("users").update({ language: langCode }).eq("phone", phone);
-    } catch {}
+      await saveProfile({ language: langCode });
+    } catch { showToast("Language changed on this device only"); return; }
     showToast(`Language switched to ${LANGUAGES.find((l) => l.code === langCode)?.label}`);
   };
 
@@ -220,8 +220,8 @@ export default function SettingsPage() {
     const updated = { ...notifPrefs, [key]: !notifPrefs[key] };
     setNotifPrefs(updated);
     try {
-      await supabase.from("users").update({ notification_prefs: updated }).eq("phone", phone);
-    } catch {}
+      await saveProfile({ notification_prefs: updated });
+    } catch { setNotifPrefs(notifPrefs); showToast("Preferences could not be saved"); }
   };
 
   // ── UPDATE WORKER UPI ──
@@ -231,27 +231,20 @@ export default function SettingsPage() {
       return;
     }
 
+    try {
+      const res = await fetch("/api/auth/me", {method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({upi_id:newUpi})});
+      if (!res.ok || !(await res.json()).success) throw Error();
+    } catch { showToast("UPI ID could not be saved"); return; }
     setUpiId(newUpi);
     setShowUpiModal(false);
-    showToast("UPI ID verified and saved ✓");
-  };
-
-  // ── SAVE WORKER PRICING ──
-  const handleSavePricing = async () => {
-    setSavingPricing(true);
-    try {
-      // In production, saves to worker_pricing
-      setShowPricingModal(false);
-      showToast("Pricing updated across all services ✓");
-    } catch {
-      showToast("Failed to save pricing");
-    } finally {
-      setSavingPricing(false);
-    }
+    showToast("UPI ID saved ✓");
   };
 
   // ── SAVE WORKER AVAILABILITY ──
   const handleSaveAvailability = async () => {
+    try {
+      await saveProfile({availability_days:availDays, available_from:availFrom, available_to:availTo, night_available:nightAvailable});
+    } catch { showToast("Schedule could not be saved"); return; }
     setShowAvailModal(false);
     showToast("Availability schedule saved ✓");
   };
@@ -595,9 +588,9 @@ export default function SettingsPage() {
               >
                 <div>
                   <span className="text-[13px] font-black" style={{ color: "var(--text-1)" }}>
-                    ⚙️ My Service Pricing
+                    ⚙️ Market pricing
                   </span>
-                  <p className="text-[10px] text-gray-400">Edit min & max labour bounds</p>
+                  <p className="text-[10px] text-gray-400">View typical labour prices</p>
                 </div>
                 <span className="text-gray-400 font-bold">→</span>
               </button>
@@ -692,22 +685,7 @@ export default function SettingsPage() {
               📚 Help Center
             </Link>
 
-            <a
-              href="https://wa.me/919876500000?text=Hello%20Kaizy%20Support"
-              target="_blank"
-              rel="noreferrer"
-              className="p-3 rounded-[14px] border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400 text-center active:scale-95"
-            >
-              💬 WhatsApp Chat
-            </a>
 
-            <a
-              href="tel:1800123456"
-              className="p-3 rounded-[14px] border text-center active:scale-95"
-              style={{ background: "var(--bg-surface)", borderColor: "var(--border-2)", color: "var(--text-1)" }}
-            >
-              📞 Call Support
-            </a>
 
             <button
               type="button"
@@ -897,7 +875,7 @@ export default function SettingsPage() {
           >
             <div className="flex justify-between items-center">
               <h3 className="text-[16px] font-black" style={{ color: "var(--text-1)" }}>
-                My Service Pricing Bounds
+                Market price ranges
               </h3>
               <button onClick={() => setShowPricingModal(false)} className="text-gray-400 font-bold p-1">
                 ✕
@@ -923,11 +901,11 @@ export default function SettingsPage() {
 
             <button
               type="button"
-              onClick={handleSavePricing}
+              onClick={() => setShowPricingModal(false)}
               className="w-full py-3.5 rounded-[14px] text-[13px] font-black text-white shadow-md"
               style={{ background: "#10B981" }}
             >
-              {savingPricing ? "Saving..." : "Save Pricing Bounds ✓"}
+              Close
             </button>
           </div>
         </div>

@@ -2,7 +2,7 @@
 // Kaizy Service Worker — Offline + Caching
 // v2: Better caching strategies for 100K+ DAU
 // ══════════════════════════════════════
-const CACHE_NAME = 'kaizy-v2';
+const CACHE_NAME = 'kaizy-v3';
 const OFFLINE_URL = '/offline.html';
 
 // Critical assets to precache on install
@@ -25,7 +25,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('kaizy-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();

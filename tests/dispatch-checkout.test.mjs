@@ -144,3 +144,36 @@ test('nearby honors distance, limit, zero distance and verification level', asyn
   assert.equal(data.workers[0].distance,0);
   assert.equal(data.workers[0].verified,false);
 });
+
+for (const [lookup,status] of [[{data:{id:'legacy'}},409],[{error:{code:'DB'}},503]]) {
+  test('signup never overwrites an existing account or ignores a failed lookup ' + status, async () => {
+    const changes = [];
+    const query = {
+      select(){return this;}, in(){return this;}, limit(){return this;}, maybeSingle(){return lookup;},
+      update(){changes.push('update');}, insert(){changes.push('insert');}
+    };
+    const api = load('src/app/api/auth/signup/route.ts', {
+      'next/server':{NextResponse:Response}, '@/lib/auth':{},
+      '@/lib/supabase':{getSupabase:()=>({from:()=>query})},
+      '@/lib/otp':{normalizePhone: v=>v},
+      '@/lib/password':{normalizeEmail: v=>v, isValidEmail:()=>true, validatePassword:()=>null},
+      '@/lib/rateLimit':{rateLimits:{auth:()=>({allowed:true})},getClientIP:()=>''},
+      '@/lib/api-errors':{isDbConfigured:()=>true, serviceUnavailable:()=>Response.json({}, {status:503})}
+    });
+    const result = await api.POST({json:async()=>({name:'Fixture',email:'fixture@example.invalid',phone:'9000000000'})});
+    assert.equal(result.status,status);
+    assert.deepEqual(changes,[]);
+  });
+}
+for (const [count,error,status] of [[0,null,200],[5,null,200],[null,true,503]]) {
+  test('online count ' + count + ' returns ' + status, async () => {
+    const query = {select(){return this;},eq(){return {count,error};}};
+    const api = load('src/app/api/workers/toggle/route.ts', {
+      'next/server':{NextResponse:Response}, '@/lib/auth':{},
+      '@/lib/supabase':{getSupabase:()=>({from:()=>query})}
+    });
+    const result = await api.GET();
+    assert.equal(result.status,status);
+    if(status === 200) assert.equal((await result.json()).data.onlineCount,count);
+  });
+}

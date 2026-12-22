@@ -57,14 +57,6 @@ export async function GET(req: NextRequest) {
           estimated_price,
           hirer_id,
           users:hirer_id (name, avg_rating)
-        ),
-        dispatch_sessions!job_id (
-          hirer_lat,
-          hirer_lng,
-          hirer_name,
-          address,
-          estimated_price,
-          price_bump
         )
       `)
       .eq("worker_id", workerId)
@@ -75,7 +67,7 @@ export async function GET(req: NextRequest) {
 
     if (error) {
       console.error("[worker alerts]", error);
-      return NextResponse.json({ success: true, data: null });
+      return NextResponse.json({ success: false, error: "Alerts unavailable" }, {status:503});
     }
 
     if (!alerts || alerts.length === 0) {
@@ -84,7 +76,9 @@ export async function GET(req: NextRequest) {
 
     const alert = alerts[0];
     const job = alert.jobs as unknown as Record<string, unknown> | null;
-    const session = Array.isArray(alert.dispatch_sessions) ? alert.dispatch_sessions[0] : alert.dispatch_sessions as Record<string, unknown> | null;
+    const { data: session } = await supabase.from("dispatch_sessions")
+      .select("hirer_lat,hirer_lng,hirer_name,address,estimated_price,price_bump")
+      .eq("job_id", alert.job_id).maybeSingle();
     const hirerUser = job?.users as Record<string, unknown> | null;
 
     const tradeIcons: Record<string, string> = {
@@ -100,10 +94,11 @@ export async function GET(req: NextRequest) {
       .eq("id", workerId)
       .single();
 
-    const wLat = Number(wp?.latitude || session?.hirer_lat || 11.0168);
-    const wLng = Number(wp?.longitude || session?.hirer_lng || 76.9558);
-    const hLat = Number(session?.hirer_lat || job?.latitude || 11.0168);
-    const hLng = Number(session?.hirer_lng || job?.longitude || 76.9558);
+    const coords = [wp?.latitude, wp?.longitude, session?.hirer_lat ?? job?.latitude, session?.hirer_lng ?? job?.longitude];
+    if (coords.some(v => v == null || !Number.isFinite(Number(v)))) {
+      return NextResponse.json({ success: false, error: "Location unavailable" }, { status: 422 });
+    }
+    const [wLat, wLng, hLat, hLng] = coords.map(Number);
 
     // Haversine distance
     const R = 6371;
@@ -134,7 +129,7 @@ export async function GET(req: NextRequest) {
         hirerRating: Number(hirerUser?.avg_rating || 4.5),
         hirerName: String(session?.hirer_name || hirerUser?.name || "Customer"),
         duration: "45-60 min",
-        isEmergency: job?.urgency === "sos" || String(job?.problem_type || "").includes("emergency"),
+        isEmergency: job?.urgency === "emergency" || job?.urgency === "sos" || String(job?.problem_type || "").includes("emergency"),
         address: String(session?.address || job?.address || "Customer location"),
         secondsLeft,
         workerLat: wLat,
@@ -145,6 +140,6 @@ export async function GET(req: NextRequest) {
     });
   } catch (e) {
     console.error("[worker alerts error]", e);
-    return NextResponse.json({ success: true, data: null });
+    return NextResponse.json({ success: false, error: "Alerts unavailable" }, {status:503});
   }
 }

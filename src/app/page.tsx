@@ -10,7 +10,7 @@ import LoadingShell from "@/components/LoadingShell";
 import { WorkerCardSkeleton } from "@/components/Skeletons";
 import { formatPrice } from "@/lib/formatters";
 import UserAvatar from "@/components/UserAvatar";
-import { supabase } from "@/lib/supabase";
+
 
 // ============================================================
 // KAIZY HIRER HOME — Real Mapbox GL Map + Supabase Realtime
@@ -18,13 +18,6 @@ import { supabase } from "@/lib/supabase";
 // ============================================================
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
-
-// Live worker data needs the public Supabase client. When these env vars are
-// absent (e.g. a fresh local checkout) the homepage must still render with a
-// graceful "live data unavailable" state instead of crashing.
-const SUPABASE_CONFIGURED = Boolean(
-  process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-);
 
 const TRADES = [
   { icon: "⚡", name: "Electrician", key: "electrician", color: "#FF6B00" },
@@ -97,8 +90,8 @@ function HirerHomePage() {
   const [notified, setNotified] = useState<boolean>(false);
   const [liveTime, setLiveTime] = useState<string>("");
   const [isVoiceListening, setIsVoiceListening] = useState<boolean>(false);
-  const [liveCountUnavailable, setLiveCountUnavailable] = useState<boolean>(!SUPABASE_CONFIGURED);
-  const [workersUnavailable, setWorkersUnavailable] = useState<boolean>(!SUPABASE_CONFIGURED);
+  const [liveCountUnavailable, setLiveCountUnavailable] = useState<boolean>(true);
+  const [workersUnavailable, setWorkersUnavailable] = useState<boolean>(true);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -159,74 +152,29 @@ function HirerHomePage() {
     );
   }, []);
 
-  // ── 2. REAL LIVE ONLINE WORKER COUNT (Postgres Realtime) ──
+  // Read the aggregate only. No public client credentials needed.
   useEffect(() => {
-    if (!SUPABASE_CONFIGURED || !supabase) {
-      setOnlineCount(0);
-      setLiveCountUnavailable(true);
-      return;
-    }
-
-    const fetchCount = async () => {
+    const controller = new AbortController();
+    const refresh = async () => {
       try {
-        const { count, error } = await supabase
-          .from("worker_profiles")
-          .select("*", { count: "exact", head: true })
-          .eq("is_online", true);
-
-        if (!error && count !== null) {
+        const response = await fetch("/api/workers/toggle", { cache: "no-store", signal: controller.signal });
+        const result = await response.json();
+        const count = result.data?.onlineCount;
+        if (!response.ok || !result.success || !Number.isInteger(count)) throw Error();
+        if (!controller.signal.aborted) {
           setOnlineCount(count);
           setLiveCountUnavailable(false);
-        } else {
-          setLiveCountUnavailable(true);
         }
-      } catch (err) {
-        console.error("[online-count error]", err);
-        setLiveCountUnavailable(true);
+      } catch {
+        if (!controller.signal.aborted) setLiveCountUnavailable(true);
       }
     };
-
-    fetchCount();
-
-    // Subscribe to realtime changes in worker_profiles. Guarded: a realtime
-    // failure must never take the homepage down with it.
-    let channel: ReturnType<typeof supabase.channel> | null = null;
-    try {
-      channel = supabase
-        .channel("online-count")
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "worker_profiles",
-          },
-          () => {
-            fetchCount();
-          }
-        )
-        .subscribe();
-    } catch (err) {
-      console.error("[online-count realtime error]", err);
-    }
-
-    return () => {
-      if (channel) {
-        try {
-          supabase.removeChannel(channel);
-        } catch {}
-      }
-    };
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => { controller.abort(); clearInterval(timer); };
   }, []);
 
-  // ── 3. REAL NEARBY WORKERS QUERY (30s auto-refresh) ──
   const fetchNearbyWorkers = useCallback(async () => {
-    if (!SUPABASE_CONFIGURED) {
-      setWorkers([]);
-      setWorkersUnavailable(true);
-      setLoadingWorkers(false);
-      return;
-    }
     if (!location) return;
 
     try {
@@ -560,7 +508,7 @@ function HirerHomePage() {
               <>
                 <div className="w-2 h-2 rounded-full bg-green-500 online-dot" />
                 <p className="text-[11px] font-bold text-green-400">
-                  {onlineCount} verified workers online
+                  {onlineCount} workers online
                 </p>
               </>
             )}

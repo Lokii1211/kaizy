@@ -48,13 +48,17 @@ export async function POST(req: NextRequest) {
     const alreadyAlerted = new Set((existingAlerts || []).map(a => a.worker_id));
 
     // 3. Query wider radius (15km)
-    const { data: widerWorkers } = await supabase.rpc("get_nearby_workers", {
-      user_lat: Number(job.latitude) || 11.0168,
-      user_lng: Number(job.longitude) || 76.9558,
+    if (job.latitude == null || job.longitude == null || job.status !== "searching") {
+      return NextResponse.json({success:false,error:"No active search with a valid location"}, {status:409});
+    }
+    const { data: widerWorkers, error: searchError } = await supabase.rpc("get_nearby_workers", {
+      user_lat: Number(job.latitude),
+      user_lng: Number(job.longitude),
       trade_filter: job.trade,
       radius_km: 15,
     });
 
+    if (searchError) return serviceUnavailable("Nearby search is temporarily unavailable.");
     const newCandidates = (widerWorkers || []).filter((w: { id: string }) => !alreadyAlerted.has(w.id));
 
     if (newCandidates.length === 0) {

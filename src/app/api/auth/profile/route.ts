@@ -40,6 +40,8 @@ export async function POST(request: NextRequest) {
     const updateData: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };
+    if (body.language && typeof body.language === "string") updateData.language = body.language;
+    if (body.notification_prefs && typeof body.notification_prefs === "object") updateData.notification_prefs = body.notification_prefs;
     if (name !== undefined) updateData.name = name;
     if (profile_photo !== undefined) updateData.profile_photo = profile_photo;
     if (onboarding_complete !== undefined) updateData.onboarding_complete = onboarding_complete;
@@ -50,7 +52,7 @@ export async function POST(request: NextRequest) {
     if (Object.keys(updateData).length > 1) {
       const { error: userError } = await supabase.from("users").update(updateData).eq("id", userId);
       if (userError) {
-        console.error("[profile update user error]", userError);
+        return NextResponse.json({success:false, error:"Unable to save user"}, {status:503});
       }
     }
 
@@ -71,7 +73,7 @@ export async function POST(request: NextRequest) {
         { onConflict: "user_id,label" }
       );
       if (locError) {
-        console.error("[profile save location error]", locError);
+        return NextResponse.json({success:false, error:"Unable to save location"}, {status:503});
       }
     }
 
@@ -83,7 +85,8 @@ export async function POST(request: NextRequest) {
       if (available_to) scheduleData.available_to = available_to;
       if (night_available !== undefined) scheduleData.night_available = night_available;
 
-      await supabase.from("worker_profiles").update(scheduleData).eq("id", userId);
+      const {data: saved, error} = await supabase.from("worker_profiles").update(scheduleData).eq("id", userId).select("id").maybeSingle();
+      if (error || !saved) return NextResponse.json({success:false,error:"Unable to save schedule"}, {status:503});
     }
 
     return NextResponse.json({

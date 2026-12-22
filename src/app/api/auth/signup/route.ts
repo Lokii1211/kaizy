@@ -48,68 +48,40 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabase();
     const e164Phone = `+91${cleanPhone}`;
 
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from('users')
-      .select('id, email, phone, password_hash')
-      .or(`email.eq.${email},phone.eq.${e164Phone},phone.eq.${cleanPhone}`)
+      .select('id')
+      .in('phone', [e164Phone, cleanPhone])
       .limit(1)
       .maybeSingle();
-
-    const passwordHash = await hashPassword(body.password);
-
-    let user;
+    if (lookupError) return serviceUnavailable('Sign up is temporarily unavailable.');
     if (existing) {
-      if (existing.password_hash) {
+      return NextResponse.json({ success: false, error: 'Account already exists. Log in or contact support for recovery.' }, { status: 409 });
+    }
+    const passwordHash = await hashPassword(body.password);
+    const { data: user, error } = await supabase
+      .from('users')
+      .insert({
+        name,
+        email,
+        phone: e164Phone,
+        password_hash: passwordHash,
+        password_set_at: new Date().toISOString(),
+        user_type: userType,
+        language: 'en',
+        is_active: true,
+      })
+      .select("id,name,phone,user_type")
+      .single();
+    if (error || !user) {
+      if (error?.code === '23505') {
         return NextResponse.json(
           { success: false, error: 'Account already exists. Please log in.' },
           { status: 409 }
         );
       }
-      // Legacy OTP-era account without a password: claim it by setting
-      // email + password on the existing row (same phone).
-      const { data, error } = await supabase
-        .from('users')
-        .update({
-          name,
-          email,
-          password_hash: passwordHash,
-          password_set_at: new Date().toISOString(),
-          user_type: userType,
-        })
-        .eq('id', existing.id)
-        .select()
-        .single();
-      if (error || !data) {
-        console.error('[signup] claim error:', error);
-        return serviceUnavailable('Could not create account. Please try again shortly.');
-      }
-      user = data;
-    } else {
-      const { data, error } = await supabase
-        .from('users')
-        .insert({
-          name,
-          email,
-          phone: e164Phone,
-          password_hash: passwordHash,
-          password_set_at: new Date().toISOString(),
-          user_type: userType,
-          language: 'en',
-          is_active: true,
-        })
-        .select()
-        .single();
-      if (error || !data) {
-        if (error?.code === '23505') {
-          return NextResponse.json(
-            { success: false, error: 'Account already exists. Please log in.' },
-            { status: 409 }
-          );
-        }
-        console.error('[signup] create error:', error);
-        return serviceUnavailable('Could not create account. Please try again shortly.');
-      }
-      user = data;
+      console.error('[signup] create error:', error);
+      return serviceUnavailable('Could not create account. Please try again shortly.');
     }
 
     // Role-specific signup fields (best-effort; never block account creation)

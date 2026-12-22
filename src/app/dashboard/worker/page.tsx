@@ -83,7 +83,7 @@ export default function WorkerDashboardPage() {
   const [avgRating, setAvgRating] = useState(4.8);
   const [totalJobs, setTotalJobs] = useState(0);
   const [completionRate, setCompletionRate] = useState(98);
-  const [verificationLvl, setVerificationLvl] = useState(1);
+  const [verificationLvl, setVerificationLvl] = useState(0);
   const [streak, setStreak] = useState(3);
 
   // Real-time Job Alerts state
@@ -116,20 +116,14 @@ export default function WorkerDashboardPage() {
           const u = json.data;
           setUser(u);
 
-          // Fetch full worker_profiles record
-          const { data: profile } = await supabase
-            .from("worker_profiles")
-            .select("kaizy_score, avg_rating, total_jobs, completion_rate, verification_lvl, is_online, trade, trade_primary")
-            .eq("id", u.id)
-            .maybeSingle();
-
+          const profile = u.worker_profile;
           if (profile) {
             setIsOnline(Boolean(profile.is_online));
-            setKaizyScore(profile.kaizy_score || u.kaizy_score || 720);
-            setAvgRating(Number(profile.avg_rating) || 4.8);
+            setKaizyScore(profile.kaizy_score || u.kaizy_score || 0);
+            setAvgRating(Number(profile.avg_rating) || 0);
             setTotalJobs(Number(profile.total_jobs) || 0);
-            setCompletionRate(Number(profile.completion_rate) || 98);
-            setVerificationLvl(Number(profile.verification_lvl) || 1);
+            setCompletionRate(Number(profile.completion_rate) || 0);
+            setVerificationLvl(Number(profile.verification_lvl) || 0);
           }
         }
       } catch (err) {
@@ -164,19 +158,7 @@ export default function WorkerDashboardPage() {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
 
-        // Update database
-        await supabase
-          .from("worker_profiles")
-          .update({
-            is_online: true,
-            latitude: lat,
-            longitude: lng,
-            last_online_at: new Date().toISOString(),
-          })
-          .eq("id", currentUserId);
-
-        // Notify API route
-        await fetch("/api/workers/toggle", {
+        const response = await fetch("/api/workers/toggle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -185,8 +167,12 @@ export default function WorkerDashboardPage() {
             latitude: lat,
             longitude: lng,
           }),
-        }).catch(() => {});
-
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          showToast(result.error || "Could not update availability", "error");
+          return;
+        }
         setIsOnline(true);
         if ("vibrate" in navigator) navigator.vibrate(50);
         showToast("You're online. Job alerts will appear here.", "success");
@@ -200,24 +186,24 @@ export default function WorkerDashboardPage() {
       // Going offline
       setToggling(true);
       try {
-        await supabase
-          .from("worker_profiles")
-          .update({ is_online: false })
-          .eq("id", currentUserId);
-
-        await fetch("/api/workers/toggle", {
+        const response = await fetch("/api/workers/toggle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             workerId: currentUserId,
             isOnline: false,
           }),
-        }).catch(() => {});
-
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          showToast(result.error || "Could not update availability", "error");
+          return;
+        }
         setIsOnline(false);
         showToast("You are now offline", "success");
       } catch (err) {
         console.error("[offline toggle error]", err);
+        showToast("Could not go offline. Please retry.", "error");
       } finally {
         setToggling(false);
       }

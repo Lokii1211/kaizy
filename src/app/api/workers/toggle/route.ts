@@ -17,12 +17,19 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { isOnline, latitude, longitude } = body;
 
+    if (typeof isOnline !== 'boolean') {
+      return NextResponse.json({success:false, error:'Availability required'}, {status:400});
+    }
     const updateData: Record<string, unknown> = {
       is_online: isOnline,
+      is_available: isOnline,
       updated_at: new Date().toISOString(),
     };
 
-    if (isOnline && latitude && longitude) {
+    if (isOnline) {
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude)>90 || Math.abs(longitude)>180) {
+        return NextResponse.json({success:false,error:'Valid GPS location required'}, {status:400});
+      }
       updateData.latitude = latitude;
       updateData.longitude = longitude;
       updateData.last_online_at = new Date().toISOString();
@@ -50,12 +57,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { error } = await supabase
+    const { data: saved, error } = await supabase
       .from('worker_profiles')
       .update(updateData)
-      .eq('id', jwt.sub);
+      .eq('id', jwt.sub).select('id').maybeSingle();
 
-    if (error) {
+    if (error || !saved) {
       console.error('[toggle error]', error);
       return NextResponse.json({ success: false, error: 'Failed to update status' }, { status: 500 });
     }
@@ -83,13 +90,14 @@ export async function POST(req: NextRequest) {
 export async function GET() {
   try {
     const supabase = getSupabase();
-    const { count } = await supabase
+    const { count, error } = await supabase
       .from('worker_profiles')
       .select('id', { count: 'exact', head: true })
       .eq('is_online', true);
 
-    return NextResponse.json({ success: true, data: { onlineCount: count || 0 } });
+    if (error || count === null) throw Error('Count unavailable');
+    return NextResponse.json({ success: true, data: { onlineCount: count } });
   } catch {
-    return NextResponse.json({ success: false, data: { onlineCount: 0 } });
+    return NextResponse.json({ success: false }, {status:503});
   }
 }

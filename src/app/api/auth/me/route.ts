@@ -55,6 +55,7 @@ export async function GET(req: NextRequest) {
         userType: user.user_type,
         profile_photo: user.profile_photo,
         language: user.language,
+        notification_prefs: user.notification_prefs,
         created_at: user.created_at,
         is_active: user.is_active,
         // Top-level worker fields for easy access by AuthStore
@@ -64,14 +65,16 @@ export async function GET(req: NextRequest) {
         // Worker-specific nested profile
         worker_profile: workerProfile ? {
           trade_primary: workerProfile.trade_primary,
+          verification_lvl: workerProfile.verification_lvl,
+          cert_verified: workerProfile.cert_verified,
           experience_years: workerProfile.experience_years,
           is_online: workerProfile.is_online,
           avg_rating: workerProfile.avg_rating,
           total_jobs: workerProfile.total_jobs,
+          completion_rate: workerProfile.completion_rate,
           kaizy_score: workerProfile.kaizy_score,
           aadhaar_verified: workerProfile.aadhaar_verified,
           upi_id: workerProfile.upi_id,
-          completion_rate: workerProfile.completion_rate,
           availability_days: workerProfile.availability_days,
           available_from: workerProfile.available_from,
           available_to: workerProfile.available_to,
@@ -132,10 +135,11 @@ export async function PATCH(req: NextRequest) {
 
     // Worker-specific updates
     if (jwtPayload.userType === 'worker' && upi_id !== undefined) {
-      await supabaseAdmin
+      const { data: saved, error } = await supabaseAdmin
         .from('worker_profiles')
         .update({ upi_id: upi_id.trim() || null, updated_at: new Date().toISOString() })
-        .eq('id', userId);
+        .eq('id', userId).select('id').maybeSingle();
+      if (error || !saved) return NextResponse.json({success:false,error:'Could not save UPI'}, {status:503});
     }
 
     return NextResponse.json({ success: true, message: 'Profile updated successfully' });

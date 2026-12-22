@@ -54,7 +54,7 @@ export default function DesktopSidebar() {
             className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-105"
             style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}
           >
-            <span className="text-white font-black text-base">K</span>
+            <img src="/kaizy-logo.png" alt="" width={40} height={40} className="rounded-xl" />
           </div>
           <div>
             <p className="text-[16px] font-black leading-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
