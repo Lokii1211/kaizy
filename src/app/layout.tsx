@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Epilogue, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import MobileNav from "@/components/MobileNav";
 import DesktopSidebar from "@/components/DesktopSidebar";
 import I18nProvider from "@/components/I18nProvider";
@@ -14,30 +13,9 @@ import { ToastProvider } from "@/components/ToastNotification";
 import AndroidBackHandler from "@/components/AndroidBackHandler";
 import "./globals.css";
 
-const epilogue = Epilogue({
-  variable: "--font-epilogue",
-  subsets: ["latin"],
-  display: "swap",
-  weight: ["400", "500", "600", "700", "800", "900"],
-});
-const jakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
-  subsets: ["latin"],
-  display: "swap",
-  weight: ["400", "500", "600", "700", "800"],
-});
-const jetbrains = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-  display: "swap",
-  weight: ["400", "600"],
-});
-
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
   themeColor: "#FFFFFF",
 };
@@ -88,7 +66,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" />
       </head>
-      <body className={`${epilogue.variable} ${jakarta.variable} ${jetbrains.variable} antialiased`}
+      <body className="antialiased"
             style={{ backgroundColor: "var(--bg-app)", fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" }}>
         <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="afterInteractive" />
         <AuthProvider>
@@ -99,7 +77,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 {/* App shell: sidebar (desktop) + centered content */}
                 <div className="flex min-h-screen" style={{ background: "var(--bg-surface)" }}>
                   <DesktopSidebar />
-                  <div className="flex-1 flex flex-col items-center justify-start">
+                  <div className="flex-1 min-w-0 flex flex-col items-center justify-start">
                     <main
                       className="w-full relative desktop-content-col"
                       style={{ maxWidth: 480, minHeight: "100vh", background: "var(--bg-app)" }}

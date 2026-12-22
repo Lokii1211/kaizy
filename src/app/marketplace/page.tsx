@@ -1,4 +1,5 @@
 "use client";
+import {browsePosition} from "@/lib/browse";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -56,7 +57,7 @@ export default function MarketplacePage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"distance" | "rating" | "price">("distance");
-  const [coords, setCoords] = useState<GeolocationCoordinates | null>(null);
+  const [coords, setCoords] = useState<{lat:number;lng:number} | null>(null);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -64,15 +65,14 @@ export default function MarketplacePage() {
       setNotice("Enable location access and reload to find workers nearby.");
       setLoading(false);
     };
-    if (!navigator.geolocation) return denied();
-    navigator.geolocation.getCurrentPosition(pos => setCoords(pos.coords), denied, { timeout: 10000 });
+    browsePosition().then(point=>point?setCoords(point):denied());
   }, []);
 
   useEffect(() => {
     if (!coords) return;
     const controller = new AbortController();
     const params = new URLSearchParams({
-      trade: categories[activeCategory].key, lat: String(coords.latitude), lng: String(coords.longitude),
+      trade: categories[activeCategory].key, lat: String(coords.lat), lng: String(coords.lng),
       radius: "15", limit: "20",
     });
     setLoading(true);

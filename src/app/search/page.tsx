@@ -1,4 +1,5 @@
 "use client";
+import {browsePosition,tamilTrades} from "@/lib/browse";
 
 import { useState, useEffect, useCallback, Suspense } from "react";
 import Link from "next/link";
@@ -60,7 +61,7 @@ function SearchContent() {
   useEffect(() => {
     if (selectedTrade === "all" && !search.trim()) {
       setWorkers([]);
-      setHasSearched(false);
+      setLoading(false); setNotice(""); setHasSearched(false);
       return;
     }
     let active = true;
@@ -70,16 +71,7 @@ function SearchContent() {
 
     const fetchWorkers = async () => {
       try {
-        const coords = await new Promise<{ lat: number; lng: number } | null>((resolve) => {
-          if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-              (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-              () => resolve(null),
-              { timeout: 5000 }
-            );
-          } else resolve(null);
-        });
-
+        const coords = await browsePosition();
         if (!active) return;
         if (!coords) {
           setNotice("Enable location access and search again.");
@@ -88,7 +80,7 @@ function SearchContent() {
           return;
         }
         const tradeParam = selectedTrade !== "all" ? selectedTrade : "";
-        const res = await fetch(`/api/workers/nearby?trade=${tradeParam}&lat=${coords.lat}&lng=${coords.lng}&radius=15&limit=20`);
+        const res = await fetch(`/api/workers/nearby?trade=${tradeParam}&lat=${coords.lat}&lng=${coords.lng}&radius=20&limit=20`);
         const json = await res.json();
 
         if (!active) return;
@@ -108,14 +100,15 @@ function SearchContent() {
       } catch { if (!active) return; setWorkers([]); setNotice("Search unavailable. Please retry."); }
       setLoading(false);
     };
-    fetchWorkers();
-    return () => { active = false; };
+    const timer=setTimeout(fetchWorkers,300);
+    return () => { clearTimeout(timer); active = false; };
   }, [selectedTrade, search]);
 
   let filtered = workers.filter(w => {
     if (selectedTrade !== "all" && w.trade !== selectedTrade) return false;
-    if (search && !w.name.toLowerCase().includes(search.toLowerCase()) && !w.trade.toLowerCase().includes(search.toLowerCase())) return false;
-    return w.rating >= 3.5;
+    const term=search.toLowerCase().trim().replaceAll("_"," ");
+    const alias=w.trade==="plumber"?"பிளம்பர்":w.trade==="electrician"?"எலக்ட்ரீஷியன்":"";
+    return [w.name,w.trade.replaceAll("_"," "),tamilTrades[w.trade] || "",alias].some(value=>value.toLowerCase().includes(term));
   });
 
   filtered.sort((a, b) => {
@@ -377,7 +370,7 @@ function SearchContent() {
                     <div className="flex items-center gap-2 mt-1.5">
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full"
                             style={{ background: `${ratingColor(w.rating)}18`, color: ratingColor(w.rating) }}>
-                        ⭐ {w.rating.toFixed(1)}
+                        {w.rating>0?"⭐ "+w.rating.toFixed(1):"New"}
                       </span>
                       <span className="text-[10px] font-semibold" style={{ color: "var(--info)" }}>
                         ⏱ {w.eta} min

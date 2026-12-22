@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, ReactNode } from "react
 
 // ============================================================
 // AUTH PROVIDER — Eliminates role flash bug
-// Reads localStorage synchronously on mount, verifies with API
+// Resolve role from the current session before routing.
 // ============================================================
 
 interface AuthUser {
@@ -33,26 +33,7 @@ const AuthContext = createContext<AuthContextType>({
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Read from localStorage SYNCHRONOUSLY on first render (no flash)
-  const [userType, setUserTypeState] = useState<"worker" | "hirer" | null>(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const stored = localStorage.getItem("kaizy_user_type");
-      if (stored === "worker" || stored === "hirer") return stored;
-    } catch {}
-    // Fallback: check cookie
-    try {
-      const cookies = document.cookie.split(';').reduce((acc, c) => {
-        const [k, v] = c.trim().split('=');
-        if (k && v) acc[k] = v;
-        return acc;
-      }, {} as Record<string, string>);
-      const r = cookies.kaizy_role || cookies.kaizy_user_type;
-      if (r === "worker" || r === "hirer") return r as "worker" | "hirer";
-    } catch {}
-    return null;
-  });
-
+  const [userType, setUserTypeState] = useState<"worker" | "hirer" | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 

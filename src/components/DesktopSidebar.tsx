@@ -118,29 +118,6 @@ export default function DesktopSidebar() {
         </div>
       </div>
 
-      {/* Stats footer */}
-      <div
-        className="px-4 pb-6 pt-3"
-        style={{ borderTop: "1px solid var(--border-1)" }}
-      >
-        <div className="grid grid-cols-3 gap-2 text-center">
-          {[
-            { v: "35", l: "Categories" },
-            { v: "Tamil", l: "First Support" },
-            { v: "15m", l: "ETA" },
-          ].map(s => (
-            <div key={s.l}>
-              <p
-                className="text-[13px] font-black"
-                style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono', monospace" }}
-              >
-                {s.v}
-              </p>
-              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>{s.l}</p>
-            </div>
-          ))}
-        </div>
-      </div>
     </aside>
   );
 }

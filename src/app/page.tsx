@@ -8,14 +8,8 @@ import { useAuth } from "@/stores/AuthStore";
 import { useI18n } from "@/components/I18nProvider";
 import LoadingShell from "@/components/LoadingShell";
 import { WorkerCardSkeleton } from "@/components/Skeletons";
-import { formatPrice } from "@/lib/formatters";
-import UserAvatar from "@/components/UserAvatar";
-
-
-// ============================================================
-// KAIZY HIRER HOME — Real Mapbox GL Map + Supabase Realtime
-// Zero fake data · Real GPS location & geocoding · Live counts
-// ============================================================
+import {cities,savedCity,currentPosition,tamilTrades} from "@/lib/browse";
+import {Sun,Moon,Search,Mic,Navigation,MapPin,Siren,Zap,Wrench,Car,Snowflake,Hammer,PaintRoller,BrickWall,KeyRound,ChevronRight} from "lucide-react";
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
 
@@ -77,20 +71,16 @@ interface RealWorker {
 function HirerHomePage() {
   const { isDark, toggle } = useTheme();
   const { userType, loading: authLoading } = useAuth();
-  const { locale } = useI18n();
+  const { locale, setLocale } = useI18n();
   const router = useRouter();
 
   const [selectedTrade, setSelectedTrade] = useState<string | null>(null);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [locationName, setLocationName] = useState<string>("Detecting location...");
-  const [onlineCount, setOnlineCount] = useState<number>(0);
-  const [workers, setWorkers] = useState<RealWorker[]>([]);
+  const [results, setWorkers] = useState<RealWorker[]>([]);
   const [loadingWorkers, setLoadingWorkers] = useState<boolean>(true);
   const [highlightedWorkerId, setHighlightedWorkerId] = useState<string | null>(null);
-  const [notified, setNotified] = useState<boolean>(false);
-  const [liveTime, setLiveTime] = useState<string>("");
   const [isVoiceListening, setIsVoiceListening] = useState<boolean>(false);
-  const [liveCountUnavailable, setLiveCountUnavailable] = useState<boolean>(true);
   const [workersUnavailable, setWorkersUnavailable] = useState<boolean>(true);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -101,94 +91,45 @@ function HirerHomePage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const userMarkerRef = useRef<any>(null);
 
-  // ── 1. REAL GPS LOCATION & REVERSE GEOCODING ──
-  useEffect(() => {
-    if (typeof window === "undefined" || !navigator.geolocation) {
-      setLocationName("Enable location access"); setLoadingWorkers(false); setWorkersUnavailable(true);
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setLocation(coords);
-
-        // Reverse geocode via Mapbox Places API
-        if (MAPBOX_TOKEN) {
-          try {
-            const res = await fetch(
-              `https://api.mapbox.com/geocoding/v5/mapbox.places/${coords.lng},${coords.lat}.json?types=neighborhood,place,locality&limit=1&access_token=${MAPBOX_TOKEN}`
-            );
-            const data = await res.json();
-            if (data.features?.[0]?.text) {
-              setLocationName(data.features[0].text);
-            } else if (data.features?.[0]?.place_name) {
-              setLocationName(data.features[0].place_name.split(",")[0]);
-            } else {
-              setLocationName("Your Location");
-            }
-          } catch {
-            setLocationName("Your Location");
-          }
-        } else {
-          // OpenStreetMap reverse geocode fallback
-          try {
-            const res = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}`,
-              { headers: { "Accept-Language": "en", "User-Agent": "Kaizy-App/1.0" } }
-            );
-            const data = await res.json();
-            const sub = data.address?.neighbourhood || data.address?.suburb || data.address?.city || "Your Location";
-            setLocationName(sub);
-          } catch {
-            setLocationName("Your Location");
-          }
-        }
-      },
-      () => {
-        setLocationName("Enable location access"); setLoadingWorkers(false); setWorkersUnavailable(true);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }, []);
-
-  // Read the aggregate only. No public client credentials needed.
-  useEffect(() => {
-    const controller = new AbortController();
-    const refresh = async () => {
-      try {
-        const response = await fetch("/api/workers/toggle", { cache: "no-store", signal: controller.signal });
-        const result = await response.json();
-        const count = result.data?.onlineCount;
-        if (!response.ok || !result.success || !Number.isInteger(count)) throw Error();
-        if (!controller.signal.aborted) {
-          setOnlineCount(count);
-          setLiveCountUnavailable(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setLiveCountUnavailable(true);
-      }
-    };
-    refresh();
-    const timer = setInterval(refresh, 30000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, []);
+  const [gpsError,setGpsError] = useState(false);
+  const [locating,setLocating] = useState(false);
+  const sequence = useRef(0);
+  const request = useRef(0);
+  const choose = useCallback((point?:{lat:number;lng:number;name?:string})=>{
+    sequence.current++;
+    request.current++;
+    setGpsError(false);
+    setLocating(false);
+    setWorkers([]);
+    setLoadingWorkers(true);
+    setLocation(point || null);
+    setLocationName(point?.name || "");
+    try { sessionStorage.setItem("kaizy_browse_city",point?.name || ""); } catch {}
+  },[]);
+  useEffect(()=>{choose(savedCity());},[choose]);
+  async function locate(){
+    choose();
+    const version=sequence.current;
+    setLocating(true);
+    try { const point=await currentPosition(); if(version===sequence.current) choose(point); }
+    catch { if(version===sequence.current){setGpsError(true);setLocating(false);} }
+  }
 
   const fetchNearbyWorkers = useCallback(async () => {
     if (!location) return;
-
+    const token=++request.current;
     try {
-      setLoadingWorkers(true);
       const queryParams = new URLSearchParams({
         lat: String(location.lat),
         lng: String(location.lng),
         radius: "20",
-        ...(selectedTrade ? { trade: selectedTrade } : {}),
+        limit:"20",
       });
 
       const res = await fetch(`/api/workers/nearby?${queryParams.toString()}`);
       const json = await res.json().catch(() => null);
 
+      if (token !== request.current) return;
       if (res.ok && json?.success && json.data?.workers) {
         setWorkers(json.data.workers);
         setWorkersUnavailable(false);
@@ -199,13 +140,14 @@ function HirerHomePage() {
         setWorkersUnavailable(true);
       }
     } catch (err) {
+      if (token !== request.current) return;
       console.error("[fetchNearbyWorkers error]", err);
       setWorkers([]);
       setWorkersUnavailable(true);
     } finally {
-      setLoadingWorkers(false);
+      if (token===request.current) setLoadingWorkers(false);
     }
-  }, [location, selectedTrade]);
+  }, [location]);
 
   useEffect(() => {
     fetchNearbyWorkers();
@@ -213,17 +155,8 @@ function HirerHomePage() {
     return () => clearInterval(interval);
   }, [fetchNearbyWorkers]);
 
-  // ── 4. CATEGORY CHIPS REAL COUNTS ──
-  const tradeCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    workers.forEach((w) => {
-      const key = w.trade_primary || w.trade;
-      if (key) {
-        counts[key] = (counts[key] || 0) + 1;
-      }
-    });
-    return counts;
-  }, [workers]);
+  const workers = useMemo(()=>results.filter(w=>!selectedTrade || w.trade===selectedTrade),[results,selectedTrade]);
+  const [mapReady,setMapReady] = useState(false);
 
   // ── 5. REAL MAPBOX MAP INITIALIZATION (Full bleed, 0 margin, zero controls) ──
   useEffect(() => {
@@ -252,15 +185,16 @@ function HirerHomePage() {
         if (!mapRef.current) {
           const map = new mapboxglModule.Map({
             container: mapContainerRef.current,
-            style: isDark ? "mapbox://styles/mapbox/dark-v11" : "mapbox://styles/mapbox/dark-v11",
+            style: isDark ? "mapbox://styles/mapbox/dark-v11" : "mapbox://styles/mapbox/light-v11",
             center: [location.lng, location.lat],
-            zoom: 14,
-            attributionControl: false,
+            zoom: 10,
+            attributionControl: true,
           });
 
           map.on("load", () => {
             if (isCancelled) return;
 
+            setMapReady(true);
             // ── User Pin: 16px Blue Circle with 32px Pulsing Ring ──
             const userPinEl = document.createElement("div");
             userPinEl.className = "kaizy-user-pin";
@@ -281,7 +215,7 @@ function HirerHomePage() {
           // Fly to updated coordinates if location changes
           mapRef.current.flyTo({
             center: [location.lng, location.lat],
-            zoom: 14,
+            zoom: 10,
             duration: 1500,
           });
           if (userMarkerRef.current) {
@@ -297,12 +231,13 @@ function HirerHomePage() {
 
     return () => {
       isCancelled = true;
+      mapRef.current?.remove(); mapRef.current=null; setMapReady(false);
     };
   }, [location, isDark]);
 
   // ── 6. RENDER WORKER DOTS ON MAP (32px Circle + Emoji + OnTap Bottom Sheet Highlight) ──
   useEffect(() => {
-    if (!mapRef.current || !location) return;
+    if (!mapReady || !mapRef.current || !location) return;
 
     const renderWorkerMarkers = async () => {
       try {
@@ -311,6 +246,7 @@ function HirerHomePage() {
 
         // Clear existing markers
         markersRef.current.forEach((m) => m.remove());
+        markersRef.current = [];
         workers.slice(0, 20).forEach((w) => {
           const color = tradeColors[w.trade_primary || w.trade] || "#FF6B00";
           const icon = tradeIcons[w.trade_primary || w.trade] || "🔧";
@@ -360,18 +296,7 @@ function HirerHomePage() {
     };
 
     renderWorkerMarkers();
-  }, [workers, highlightedWorkerId, location]);
-
-  // Live time ticker
-  useEffect(() => {
-    const tick = () => {
-      const now = new Date();
-      setLiveTime(now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
-    };
-    tick();
-    const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  }, [workers, highlightedWorkerId, location,mapReady]);
 
   // Voice Search Handler
   const handleMicClick = useCallback((e: React.MouseEvent) => {
@@ -388,7 +313,7 @@ function HirerHomePage() {
     }
 
     const recognition = new SpeechRecognitionAPI();
-    recognition.lang = locale === "hi" ? "hi-IN" : "en-IN";
+    recognition.lang = locale === "ta" ? "ta-IN" : locale === "hi" ? "hi-IN" : "en-IN";
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
@@ -407,357 +332,58 @@ function HirerHomePage() {
     recognition.start();
   }, [locale, router]);
 
-  // Save notification preference for empty state
-  const handleNotifyPreference = async () => {
-    setNotified(true);
-    try {
-      await fetch("/api/auth/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notify_nearby: true }),
-      });
-    } catch {}
-  };
-
-  return (
-    <div className="min-h-screen relative overflow-hidden bg-black select-none">
-      {/* ── FULL BLEED MAPBOX MAP (0 Margin, No Scrollbars, No Borders) ── */}
-      <div
-        ref={mapContainerRef}
-        className="fixed inset-0 w-full h-full z-0 overflow-hidden"
-        style={{
-          margin: 0,
-          padding: 0,
-          border: "none",
-          background:
-            "radial-gradient(ellipse at 50% 35%, rgba(255,107,0,0.18) 0%, rgba(10,10,10,0) 55%), linear-gradient(180deg, #141414 0%, #050505 100%)",
-        }}
-      />
-
-      {/* ── TOP BAR (Glassmorphism overlay) ── */}
-      <div
-        className="relative z-20 px-5 pt-3 pb-4 border-b border-white/10"
-        style={{
-          background: "rgba(8, 8, 8, 0.75)",
-          backdropFilter: "blur(20px) saturate(1.8)",
-          WebkitBackdropFilter: "blur(20px) saturate(1.8)",
-        }}
-      >
-        <div className="flex justify-between items-center mb-2.5">
-          <div className="flex items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/kaizy-logo.png"
-              alt="Kaizy"
-              className="w-7 h-7 rounded-[10px] shadow-md"
-            />
-            <span
-              className="text-[11px] font-black tracking-wider text-white/90"
-              style={{ fontFamily: "'JetBrains Mono', monospace" }}
-            >
-              {liveTime}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {!userType && !authLoading && (
-              <Link
-                href="/login?role=hirer"
-                className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white active:scale-95 transition-transform"
-                style={{ background: "var(--brand)" }}
-              >
-                Login
-              </Link>
-            )}
-            <button
-              onClick={toggle}
-              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-[13px] text-white active:scale-90 transition-transform"
-              aria-label="Toggle theme"
-            >
-              {isDark ? "🌙" : "☀️"}
-            </button>
-            <Link
-              href="/notifications"
-              prefetch={true}
-              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-[13px] text-white relative active:scale-90 transition-transform"
-              aria-label="Notifications"
-            >
-              <span>🔔</span>
-              <div className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-black" />
-            </Link>
-          </div>
-        </div>
-
-        {/* Real Location Header & Live Online Indicator */}
-        <div className="mb-3">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[14px]">📍</span>
-            <span className="text-[14px] font-black text-white tracking-tight">
-              {locationName}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 mt-0.5">
-            {liveCountUnavailable ? (
-              <>
-                <div className="w-2 h-2 rounded-full bg-white/40" />
-                <p className="text-[11px] font-bold text-white/60">
-                  Live worker counts unavailable right now
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="w-2 h-2 rounded-full bg-green-500 online-dot" />
-                <p className="text-[11px] font-bold text-green-400">
-                  {onlineCount} workers online
-                </p>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Search Bar with Voice */}
-        <div
-          className="flex items-center gap-2.5 rounded-[16px] px-3.5 py-3 bg-white/10 border border-white/15 backdrop-blur-md shadow-lg"
-          style={{
-            borderColor: isVoiceListening ? "var(--brand)" : "rgba(255,255,255,0.15)",
-          }}
-        >
-          <Link
-            href="/search"
-            prefetch={true}
-            className="flex items-center gap-2.5 flex-1 min-w-0 active:scale-[0.99] transition-transform"
-          >
-            <span className="text-[16px] opacity-80">🔍</span>
-            <span className="text-[12px] font-medium text-white/70 truncate">
-              {isVoiceListening ? "Listening..." : "What do you need help with?"}
-            </span>
-          </Link>
-          <button
-            type="button"
-            onClick={handleMicClick}
-            aria-label="Voice search"
-            className="text-[15px] p-1 text-[#FF6B00] active:scale-90 transition-transform shrink-0"
-          >
-            🎤
-          </button>
-        </div>
+  const ta=locale==="ta";
+  const label=(en:string,tamil:string)=>ta?tamil:en;
+  const city=cities.find(c=>c.name===locationName);
+  return <div className="kaizy-home">
+    <header className="flex items-center gap-3">
+      <Link href="/" className="flex items-center gap-2 text-2xl font-black tracking-tight mr-auto"><img src="/kaizy-logo.png" width="38" height="38" alt="" className="rounded-xl"/>Kaizy</Link>
+      <button onClick={()=>setLocale(ta?"en":"ta")} className="font-bold">{ta?"English":"தமிழ்"}</button>
+      <button aria-label={isDark?"Light mode":"Dark mode"} onClick={toggle}>{isDark?<Sun/>:<Moon/>}</button>
+      {!authLoading && !userType && <Link href="/login" className="font-bold">{label("Log in","உள்நுழை")}</Link>}
+    </header>
+    <section className="khero">
+      <div className="flex items-center gap-2 font-bold text-sm"><MapPin size={17}/> {label("Tamil Nadu","தமிழ்நாடு")}</div>
+      <h1>{label("Who do you need nearby?","அருகில் யார் தேவை?")}</h1>
+      <form action="/search" className="flex items-center rounded-2xl bg-white px-3 gap-2 text-slate-900">
+        <button aria-label={label("Search","தேடு")}><Search size={22}/></button>
+        <input name="q" aria-label={label("Service or name","சேவை அல்லது பெயர்")} className="flex-1 min-w-0 py-4 text-base" placeholder={label("Try plumber or AC repair","பிளம்பர் அல்லது ஏசி பழுது")}/>
+        <button type="button" aria-label={label("Voice search","குரல் தேடல்")} aria-pressed={isVoiceListening} onClick={handleMicClick}><Mic color={isVoiceListening?"red":"currentColor"}/></button>
+      </form>
+      <div className="flex flex-wrap gap-2 mt-3">
+        <select aria-label={label("Browse by city","நகரம்")} className="min-w-0 flex-1 rounded-xl px-2" value={city?.name || ""} onChange={e=>choose(cities.find(c=>c.name===e.target.value))}>
+          <option value="">{label("Browse by city","நகரம் தேர்வு")}</option>
+          {cities.map(c=><option key={c.name} value={c.name}>{ta?c.ta:c.name}</option>)}
+        </select>
+        <button className="flex items-center justify-center gap-2 px-3 rounded-xl bg-orange-500 text-black font-bold" disabled={locating} onClick={locate}><Navigation size={17}/>{locating?"…":label("Use GPS","GPS பயன்படுத்து")}</button>
       </div>
-
-      {/* ── SOS Floating Emergency Button ── */}
-      <Link href="/emergency" prefetch={true} className="fixed z-30" style={{ right: 16, bottom: 220 }}>
-        <div
-          className="flex flex-col items-center justify-center rounded-full text-white sos-pulse shadow-2xl"
-          style={{ width: 50, height: 50, background: "var(--danger)" }}
-        >
-          <span className="text-[16px] leading-none">🆘</span>
-          <span className="text-[7px] font-black tracking-wider mt-0.5">SOS</span>
-        </div>
-      </Link>
-
-      {/* ── CATEGORY CHIPS WITH REAL COUNTS ── */}
-      <div className="fixed left-0 right-0 z-20" style={{ bottom: 172, padding: "0 16px" }}>
-        <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
-          <button
-            type="button"
-            onClick={() => setSelectedTrade(null)}
-            className="flex items-center gap-1.5 shrink-0 rounded-full px-3.5 py-2 text-[11px] font-black active:scale-95 transition-all backdrop-blur-md"
-            style={{
-              background: selectedTrade === null ? "var(--brand)" : "rgba(20, 20, 20, 0.8)",
-              color: "#FFFFFF",
-              border: `1.5px solid ${selectedTrade === null ? "var(--brand)" : "rgba(255,255,255,0.15)"}`,
-              boxShadow: "0 4px 14px rgba(0,0,0,0.4)",
-            }}
-          >
-            <span>✨</span> All ({workers.length})
-          </button>
-
-          {TRADES.map((t) => {
-            const isSelected = selectedTrade === t.key;
-            const count = tradeCounts[t.key] || 0;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setSelectedTrade(isSelected ? null : t.key)}
-                className="flex items-center gap-1.5 shrink-0 rounded-full px-3.5 py-2 text-[11px] font-black active:scale-95 transition-all backdrop-blur-md"
-                style={{
-                  background: isSelected ? t.color : "rgba(20, 20, 20, 0.8)",
-                  color: "#FFFFFF",
-                  border: `1.5px solid ${isSelected ? t.color : "rgba(255,255,255,0.15)"}`,
-                  boxShadow: isSelected ? `0 4px 16px ${t.color}60` : "0 4px 14px rgba(0,0,0,0.4)",
-                }}
-              >
-                <span>{t.icon}</span>
-                <span>{t.name}</span>
-                <span className="opacity-80">· {count}</span>
-              </button>
-            );
-          })}
-        </div>
+      <p className="mt-3 text-sm" role="status">{gpsError?label("Location unavailable. Choose a city or allow GPS.","GPS கிடைக்கவில்லை. நகரம் தேர்வு செய்யவும்."):city?label("Distances from city centre. Confirm your address when booking.","நகர மையத்திலிருந்து தூரம். பதிவின்போது முகவரியை உறுதி செய்யவும்."):location?label("Using your current location","உங்கள் தற்போதைய இடம்"):label("Choose a city or use GPS anywhere in Tamil Nadu.","நகரம் தேர்வு செய்யவும் அல்லது GPS பயன்படுத்தவும்.")}</p>
+    </section>
+    <div className="flex items-center justify-between mb-3"><h2>{label("Services","சேவைகள்")}</h2><Link href="/emergency" className="flex items-center gap-2 font-bold"><Siren size={20} color="#ef4444"/>{label("Urgent help","அவசர உதவி")}</Link></div>
+    <div className="kservices">{TRADES.map(({name,key},i)=>{
+      const Icon=[Zap,Wrench,Car,Snowflake,Hammer,PaintRoller,BrickWall,KeyRound][i];
+      return <button key={key} aria-pressed={selectedTrade===key} onClick={()=>setSelectedTrade(selectedTrade===key?null:key)}>
+        <Icon size={24} strokeWidth={1.9}/>{ta?tamilTrades[key]:name}
+      </button>})}</div>
+    <section className="my-6">
+      <div className="flex flex-wrap items-center justify-between mb-3 gap-2">
+        <h2>{city?(ta?city.ta:city.name):label("Nearby","அருகில்")}{location?" · 20 km":""}</h2>
+        {selectedTrade && <button onClick={()=>setSelectedTrade(null)} className="underline">{label("Clear filter","அனைத்தும்")}</button>}
       </div>
-
-      {/* ── BOTTOM SHEET / NEARBY WORKERS STRIP ── */}
-      <div
-        className="fixed bottom-0 left-0 right-0 z-20 pt-2 pb-5 border-t border-white/10"
-        style={{
-          background: "rgba(10, 10, 10, 0.92)",
-          backdropFilter: "blur(24px) saturate(1.8)",
-          WebkitBackdropFilter: "blur(24px) saturate(1.8)",
-        }}
-      >
-        <div className="flex justify-between items-center px-5 mb-2.5">
-          <div className="flex items-center gap-2">
-            <span
-              className="text-[13px] font-black text-white"
-              style={{ fontFamily: "'Epilogue', sans-serif" }}
-            >
-              Nearby Captains
-            </span>
-            <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full bg-green-500/20 text-green-400">
-              DISPATCH READY
-            </span>
-          </div>
-          <Link href="/marketplace" className="text-[11px] font-bold text-[#FF6B00]">
-            See All →
-          </Link>
-        </div>
-
-        {/* Loading Skeletons */}
-        {loadingWorkers && (
-          <div className="flex gap-3 overflow-x-auto no-scrollbar px-4">
-            {[1, 2, 3].map((i) => (
-              <WorkerCardSkeleton key={i} />
-            ))}
-          </div>
-        )}
-
-        {/* ── UNAVAILABLE STATE (live data / database not configured) ── */}
-        {!loadingWorkers && workersUnavailable && workers.length === 0 && (
-          <div className="mx-4 p-4 rounded-[20px] bg-white/5 border border-white/10 text-center anim-fade">
-            <span className="text-[28px] mb-1 block">🛠️</span>
-            <h3 className="text-[14px] font-black text-white">
-              {location ? "Live worker data is unavailable" : "Location access needed"}
-            </h3>
-            <p className="text-[11px] font-medium text-white/60 mt-0.5 mb-3">
-              {location ? "Please try again in a moment." : "Enable location access in your browser, then retry."}
-            </p>
-            <div className="flex items-center justify-center gap-2">
-              <Link
-                href="/search"
-                className="px-5 py-2.5 rounded-full bg-[#FF6B00] text-white text-[12px] font-black shadow-md active:scale-95 transition-all"
-              >
-                Browse services
-              </Link>
-              <button
-                type="button"
-                onClick={() => location ? fetchNearbyWorkers() : window.location.reload()}
-                className="px-5 py-2.5 rounded-full bg-white/10 text-white text-[12px] font-black active:scale-95 transition-all"
-              >
-                Try again
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ── 6. EMPTY STATE (No workers online) ── */}
-        {!loadingWorkers && !workersUnavailable && workers.length === 0 && (
-          <div className="mx-4 p-4 rounded-[20px] bg-white/5 border border-white/10 text-center anim-fade">
-            <span className="text-[28px] mb-1 block">🌙</span>
-            <h3 className="text-[14px] font-black text-white">
-              No workers online in your area right now
-            </h3>
-            <p className="text-[11px] font-medium text-white/60 mt-0.5 mb-3">
-              Workers are usually online from 8am.
-            </p>
-            {notified ? (
-              <div className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-green-500/20 text-green-400 text-[11px] font-bold">
-                <span>✓</span> We&apos;ll notify you on WhatsApp as soon as a captain goes online
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleNotifyPreference}
-                className="px-5 py-2.5 rounded-full bg-[#FF6B00] text-white text-[12px] font-black shadow-md active:scale-95 transition-all"
-              >
-                🔔 Notify me when available
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Real Workers List */}
-        {!loadingWorkers && workers.length > 0 && (
-          <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 pb-1">
-            {workers.map((w) => {
-              const color = tradeColors[w.trade_primary || w.trade] || "#FF6B00";
-              const icon = tradeIcons[w.trade_primary || w.trade] || "🔧";
-              const isSelected = highlightedWorkerId === w.id;
-
-              return (
-                <Link
-                  key={w.id}
-                  id={`worker-card-${w.id}`}
-                  href={`/worker/${w.id}`}
-                  className="shrink-0 rounded-[20px] p-3.5 active:scale-[0.97] transition-all relative"
-                  style={{
-                    width: 172,
-                    background: "rgba(24, 24, 24, 0.95)",
-                    border: isSelected ? `2px solid ${color}` : "1px solid rgba(255,255,255,0.1)",
-                    boxShadow: isSelected ? `0 0 16px ${color}50` : "0 4px 16px rgba(0,0,0,0.5)",
-                  }}
-                >
-                  <div className="flex items-center gap-2.5 mb-2.5">
-                    <UserAvatar
-                      name={w.name}
-                      size={40}
-                      badge={
-                        w.verified ? (
-                          <div
-                            className="text-[8px] rounded-full w-[14px] h-[14px] flex items-center justify-center"
-                            style={{ background: "var(--trust)", color: "#fff" }}
-                          >
-                            ✓
-                          </div>
-                        ) : null
-                      }
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[12px] font-bold text-white truncate">{w.name}</p>
-                      <p className="text-[10px] font-semibold truncate" style={{ color }}>
-                        {icon} {(w.trade_primary || w.trade)?.replace("_", " ")}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex justify-between items-end">
-                    <div>
-                      <div className="flex items-center gap-1 mb-0.5">
-                        <span className="text-[10px] text-amber-400">★</span>
-                        <span className="text-[11px] font-black text-white">{w.rating}</span>
-                        <span className="text-[8px] text-white/50">({w.totalJobs})</span>
-                      </div>
-                      <p className="text-[9px] font-medium text-white/60">
-                        {w.distance_km}km · {w.eta_minutes}m
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p
-                        className="text-[13px] font-black text-white"
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      >
-                        {formatPrice(w.starting_price || w.rate)}
-                      </p>
-                      <p className="text-[8px] font-semibold text-green-400">Online</p>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        )}
+      <div aria-live="polite">
+        {!location ? <p>{label("Select your area above to see available workers.","பணியாளர்களைப் பார்க்க மேலே இடத்தைத் தேர்வு செய்யவும்.")}</p> :
+          loadingWorkers ? <WorkerCardSkeleton/> : workersUnavailable ? <p>{label("Search unavailable.","தேடல் கிடைக்கவில்லை.")} <button className="underline" onClick={()=>fetchNearbyWorkers()}>{label("Retry","மீண்டும் முயல்க")}</button></p> :
+          !workers.length ? <p>{label("No matching workers online here. Try another service or check back later.","இப்போது இங்கு பணியாளர்கள் இல்லை. வேறு சேவையைத் தேர்வு செய்யவும்.")}</p> :
+          <div className="grid sm:grid-cols-2 gap-3">{workers.map(w=><Link key={w.id} href={'/worker/'+w.id} id={'worker-card-'+w.id} className="kcard" data-active={w.id===highlightedWorkerId}>
+            <span className="rounded-full p-3 bg-orange-100 text-orange-900 font-bold">{w.name[0]}</span>
+            <div className="flex-1 min-w-0"><strong className="block truncate">{w.name}</strong><p className="text-sm capitalize">{ta && tamilTrades[w.trade] || w.trade.replaceAll("_"," ")} · {w.distance.toFixed(1)} km</p></div>
+            <span>{w.rating>0?"★ "+w.rating.toFixed(1):label("New","புதியவர்")}</span><ChevronRight size={18}/>
+          </Link>)}</div>}
       </div>
-    </div>
-  );
+      <div ref={mapContainerRef} className="rounded-2xl mt-4 overflow-hidden" style={{height:MAPBOX_TOKEN && location?240:0}}/>
+    </section>
+    {!userType && <Link className="kcard font-bold" href="/login?role=worker&mode=signup"><Wrench/>{label("Join Kaizy as a worker","பணியாளராக இணையுங்கள்")}<ChevronRight className="ml-auto"/></Link>}
+  </div>;
 }
 
 export default function HomePage() {

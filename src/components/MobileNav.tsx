@@ -1,4 +1,6 @@
 "use client";
+import { House, Wrench, CalendarDays, UserRound, Zap, Wallet } from "lucide-react";
+import { useI18n } from "./I18nProvider";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/stores/AuthStore";
@@ -49,67 +51,27 @@ const hideOnRoutes = [
 ];
 
 export default function MobileNav() {
+  const {locale}=useI18n();
   const pathname = usePathname();
   const { userType } = useAuth();
 
   // Hide nav on specified sub-flows & active execution screens
-  if (hideOnRoutes.some(p => pathname === p || pathname.startsWith(p + "/"))) return null;
+  if (/^\/worker\/[0-9a-f-]{36}$/i.test(pathname) || hideOnRoutes.some(p => pathname === p || pathname.startsWith(p + "/"))) return null;
 
   const navItems = userType === "worker" ? workerNav : hirerNav;
 
-  return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 flex justify-around lg:hidden"
-         style={{
-           background: "var(--bg-overlay)",
-           backdropFilter: "blur(24px) saturate(1.8)",
-           WebkitBackdropFilter: "blur(24px) saturate(1.8)",
-           borderTop: "1px solid var(--border-1)",
-           padding: "10px 4px 18px",
-           paddingBottom: "max(18px, env(safe-area-inset-bottom))",
-         }}>
-      {navItems.map(item => {
-        const isActive = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-        return (
-          <Link key={item.label} href={item.href}
-                className="flex flex-col items-center gap-[4px] px-4 py-1 active:scale-90 transition-all relative">
-            {/* CTA button — raised brand-colored circle */}
-            {item.isCta ? (
-              <>
-                <div className="flex items-center justify-center rounded-full"
-                     style={{
-                       width: 44,
-                       height: 44,
-                       marginTop: -18,
-                       background: "var(--gradient-cta)",
-                       boxShadow: "0 4px 16px rgba(255,107,0,0.35)",
-                     }}>
-                  <span className="text-[20px] leading-none">{item.emoji}</span>
-                </div>
-                <span className="text-[9px] font-bold"
-                      style={{ color: "var(--brand)", letterSpacing: "0.3px", marginTop: -2 }}>
-                  {item.label}
-                </span>
-              </>
-            ) : (
-              <>
-                {/* Active indicator — saffron pill behind icon */}
-                {isActive && (
-                  <div className="absolute -top-0.5 w-10 h-8 rounded-xl"
-                       style={{ background: "var(--brand-tint)", opacity: 0.7 }} />
-                )}
-                <span className="text-[20px] leading-none relative z-10">{item.emoji}</span>
-                <span className="text-[9px] font-bold relative z-10"
-                      style={{
-                        color: isActive ? "var(--brand)" : "var(--text-3)",
-                        letterSpacing: "0.3px",
-                      }}>
-                  {item.label}
-                </span>
-              </>
-            )}
-          </Link>
-        );
-      })}
-    </nav>
-  );
+  const icons=userType==="worker"?[House,Zap,Wallet,UserRound]:[House,Wrench,CalendarDays,UserRound];
+  const labels=userType==="worker"?["முகப்பு","வேலை","வருமானம்","கணக்கு"]:["முகப்பு","பதிவு","பதிவுகள்","கணக்கு"];
+  return <nav aria-label={locale==="ta"?"வழிசெலுத்தல்":"Main"} className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 lg:hidden"
+    style={{background:"var(--bg-app)",borderTop:"1px solid var(--border-1)",paddingBottom:"env(safe-area-inset-bottom)"}}>
+    {navItems.map(({href,label},i)=>{
+      const active=pathname===href || pathname.startsWith(href+"/");
+      const Icon=icons[i];
+      return <Link key={href} href={href} aria-current={active?"page":undefined} className="flex flex-col items-center gap-1 py-3 text-xs font-bold"
+        style={{color:active?"var(--text-1)":"var(--text-2)"}}>
+        <Icon size={22} color={active?"#f56a14":"currentColor"} aria-hidden/>
+        {locale==="ta"?labels[i]:label}
+      </Link>;
+    })}
+  </nav>;
 }

@@ -19,6 +19,8 @@ const WORKER_SKILLS = [
   { key: "mechanic", icon: "🚗", name: "Mechanic" },
   { key: "ac_repair", icon: "❄️", name: "AC Repair" },
   { key: "carpenter", icon: "🪚", name: "Carpenter" },
+  { key: "mason", icon:"🧱", name:"Mason" },
+  { key: "locksmith", icon:"🔑", name:"Locksmith" },
   { key: "painter", icon: "🎨", name: "Painter" },
 ];
 
@@ -52,7 +54,7 @@ function LoginContent() {
     mode === "login"
       ? emailOk && password.length > 0
       : mode === "signup"
-        ? name.trim().length > 0 && emailOk && phoneOk && passwordOk && password === confirm
+        ? name.trim().length > 0 && emailOk && phoneOk && passwordOk && password === confirm && (userType !== "worker" || skills.length > 0)
         : emailOk;
 
   const switchMode = (m: Mode) => {
@@ -96,15 +98,14 @@ function LoginContent() {
       if (res.ok && data.success) {
         const redirect = searchParams.get("redirect");
         const dest =
-          redirect && redirect.startsWith("/")
+          redirect && /^\/(?![\\/])/.test(redirect) && new URL(redirect,window.location.origin).origin===window.location.origin
             ? redirect
             : mode === "signup" && data.userType === "worker"
               ? "/register/worker"
               : data.userType === "worker"
                 ? "/dashboard/worker"
                 : "/dashboard/hirer";
-        router.push(dest);
-        router.refresh();
+        window.location.replace(dest);
       } else {
         setError(data.error || "Something went wrong. Please try again.");
       }
@@ -174,9 +175,9 @@ function LoginContent() {
           </div>
         )}
 
-        {mode !== "forgot" && (
+        {mode === "signup" && (
           <>
-            <p className={labelCls} style={{ color: "var(--text-3)" }}>{mode === "signup" ? "I am registering as:" : "I am logging in as:"}</p>
+            <p className={labelCls} style={{ color: "var(--text-3)" }}>I am registering as</p>
             <div className="grid grid-cols-2 gap-3 mb-5">
               {([
                 { key: "hirer" as const, icon: "🏠", title: "Customer", sub: "Book a worker" },
@@ -305,6 +306,7 @@ function LoginContent() {
               />
               <button
                 type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
                 onClick={() => setShowPassword(s => !s)}
                 className="pr-4 text-[11px] font-black shrink-0"
                 style={{ color: "var(--brand)" }}
@@ -339,7 +341,7 @@ function LoginContent() {
         )}
 
         {error && (
-          <p className="text-[11px] font-bold mb-2 mt-2" style={{ color: "var(--danger)" }}>{error}</p>
+          <p role="alert" className="text-[11px] font-bold mb-2 mt-2" style={{ color: "var(--danger)" }}>{error}</p>
         )}
         {notice && (
           <p className="text-[11px] font-bold mb-2 mt-2" style={{ color: "var(--success)" }}>{notice}</p>

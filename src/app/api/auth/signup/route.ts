@@ -25,6 +25,9 @@ export async function POST(req: NextRequest) {
     const cleanPhone = normalizePhone(String(body.phone || ''));
     const userType: 'worker' | 'hirer' = body.userType === 'worker' ? 'worker' : 'hirer';
 
+    if (userType === "worker" && (!Array.isArray(body.skills) || typeof body.skills[0] !== "string" || !body.skills[0].trim())) {
+      return NextResponse.json({success:false,error:"Select at least one skill"},{status:400});
+    }
     if (!name) {
       return NextResponse.json({ success: false, error: 'Name is required' }, { status: 400 });
     }

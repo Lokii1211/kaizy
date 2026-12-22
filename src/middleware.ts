@@ -148,7 +148,7 @@ export async function middleware(req: NextRequest) {
   // ── 7. Unauthenticated access to protected routes → redirect to /login ──
   if (!isAuthenticated) {
     const loginUrl = new URL('/login', req.url);
-    loginUrl.searchParams.set('redirect', pathname);
+    loginUrl.searchParams.set('redirect', pathname + req.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 

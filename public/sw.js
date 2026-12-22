@@ -2,12 +2,11 @@
 // Kaizy Service Worker — Offline + Caching
 // v2: Better caching strategies for 100K+ DAU
 // ══════════════════════════════════════
-const CACHE_NAME = 'kaizy-v3';
+const CACHE_NAME = 'kaizy-v4';
 const OFFLINE_URL = '/offline.html';
 
 // Critical assets to precache on install
 const PRECACHE = [
-  '/',
   '/offline.html',
   '/kaizy-logo.png',
   '/icon-192.png',
@@ -31,71 +30,25 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-self.addEventListener('fetch', (event) => {
-  const { request } = event;
+// No account pages, API responses or server component payloads in Cache Storage.
+self.addEventListener('fetch', event => {
+  const {request} = event;
   const url = new URL(request.url);
-
-  // Skip non-GET requests (POST for OTP, bookings, etc.)
-  if (request.method !== 'GET') return;
-
-  // Skip cross-origin requests (Mapbox tiles, AISensy, etc.)
-  if (url.origin !== self.location.origin) return;
-
-  // ── Navigation requests: network-first, offline fallback ──
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          // Cache successful page responses for offline
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          return response;
-        })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match(OFFLINE_URL)))
-    );
-    return;
+  if(request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if(request.mode === 'navigate') {
+    event.respondWith(fetch(request).catch(()=>caches.match(OFFLINE_URL)));
+  } else if(url.pathname.startsWith('/_next/static/')) {
+    event.respondWith((async()=>{
+      const cache=await caches.open(CACHE_NAME);
+      const hit=await cache.match(request);
+      if(hit) return hit;
+      const response=await fetch(request);
+      if(response.ok && !response.redirected) await cache.put(request,response.clone()).catch(()=>{});
+      return response;
+    })());
   }
-
-  // ── API requests: network-first (don't serve stale data) ──
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(
-      fetch(request).catch(() => caches.match(request))
-    );
-    return;
-  }
-
-  // ── Static assets (_next/static, images, fonts): cache-first ──
-  if (
-    url.pathname.startsWith('/_next/static/') ||
-    url.pathname.match(/\.(png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|eot)$/)
-  ) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          return response;
-        });
-      })
-    );
-    return;
-  }
-
-  // ── Everything else: stale-while-revalidate ──
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request).then((response) => {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        return response;
-      }).catch(() => cached);
-      return cached || fetchPromise;
-    })
-  );
 });
 
-// ── Push notifications ──
 self.addEventListener('push', (event) => {
   if (!event.data) return;
 

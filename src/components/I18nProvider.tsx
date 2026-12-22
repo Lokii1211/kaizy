@@ -18,14 +18,13 @@ interface I18nContextType {
 const I18nContext = createContext<I18nContextType | undefined>(undefined);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    if (typeof window === "undefined") return "en";
+  const [locale, setLocaleState] = useState<Locale>("en");
+  useEffect(() => {
     try {
-      const saved = localStorage.getItem("kaizy_locale") as Locale | null;
-      if (saved && LOCALE_NAMES[saved]) return saved;
+      const saved=localStorage.getItem("kaizy_locale") as Locale | null;
+      if(saved && LOCALE_NAMES[saved]) setLocaleState(saved);
     } catch {}
-    return "en";
-  });
+  },[]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -35,7 +34,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const setLocale = (newLocale: Locale) => {
     setLocaleState(newLocale);
-    localStorage.setItem("kaizy_locale", newLocale);
+    try { localStorage.setItem("kaizy_locale", newLocale); } catch {}
     document.documentElement.lang = newLocale === "en" ? "en" : newLocale;
   };
 
