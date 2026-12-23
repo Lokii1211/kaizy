@@ -31,7 +31,7 @@ function fixtures(db,user){
 for(const role of ["worker","hirer"])test("isolated "+role+" recovery → login → session revocation",async()=>{
   const row={id:"fixture",user_type:role,is_active:true,password_hash:null,phone:"fixture"};
   let code,digest;
-  const db={from(){return {select(){return this;},eq(){return this;},maybeSingle(){return {data:row};}};},
+  const db={from(){return {select(){return this;},limit(){return this;},eq(){return this;},maybeSingle(){return {data:row};}};},
     rpc:async(name,p)=>{
       if(name==="request_account_recovery"){digest=p.p_digest;return {data:true};}
       if(p.p_digest!==digest)return {data:false};
@@ -51,7 +51,7 @@ for(const role of ["worker","hirer"])test("isolated "+role+" recovery → login 
   assert.equal((await recover.POST(req({...data,action:"reset",code}))).status,200);
   assert.equal((await recover.POST(req({...data,action:"reset",code}))).status,400);
   const login=load("app/api/auth/login/route",modules);
-  const res=await login.POST(req(data));
+  const res=await login.POST(req({email:data.email,password:data.password}));
   assert.equal(res.status,200);
   assert.equal((await res.json()).userType,role);
   const jar={get:name=>({value:cookies.get(name)})};
@@ -101,7 +101,7 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
         or(expr){return filter(r=>expr.split(",").some(c=>{const [k,,v]=c.split(".");return r[k]===v;}));},
         in(k,vs){return filter(r=>vs.includes(r[k]));},gt(k,v){return filter(r=>r[k]>v);},
         gte(k,v){return filter(r=>r[k]>=v);},lte(k,v){return filter(r=>r[k]<=v);},
-        insert(x){rows=[x].flat().map(r=>add(n,r));return q;},upsert(x){return q.insert(x);},
+        insert(x){rows=[x].flat().map(r=>add(n,r));return q;},upsert(x){if(n==="worker_profiles"&&x.id&&rows.some(r=>r.id===x.id)){Object.assign(rows.find(r=>r.id===x.id),x);return q;}return q.insert(x);},
         update(x){patch=x;return q;},
         then(ok){if(patch)rows.forEach(r=>Object.assign(r,patch));const result=rows.map(enrich);ok({data:one?result[0]??null:result,count:result.length});}
       };
@@ -146,13 +146,28 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   for(const [actor,userType,phone] of [[worker,"worker","9000000001"],[customer,"hirer","9000000002"]]){
     const details={name:"QA "+userType,userType,phone,email:userType+"@example.invalid",password:crypto.randomBytes(16).toString("hex")+"A1!",skills:["plumber"]};
     await actor("auth/signup",details);
-    assert.equal((await actor("auth/login",details)).userType,userType);
+    const {password,email}=details;
+    await actor("auth/logout",{});
+    await actor("auth/profile",{name:"Logged out"},401);
+    await actor("auth/login",{phone,password:"wrong"},401);
+    await actor("auth/login",{phone:"12",password},400);
+    await actor("auth/login",{phone,email,password},400);
+    for(const id of [{email},{phone},{phone:"+91 "+phone.slice(0,5)+" "+phone.slice(5)}]){
+      const logged=await actor("auth/login",{...id,password});
+      assert.equal(logged.userType,userType);
+      assert.equal(logged.user.email,email);
+    }
   }
   const workerId=table("worker_profiles")[0].id;
   const point={lat:11.01,lng:76.95,address:"Fixture only",trade:"plumber"};
   await customer("auth/profile",{...point,name:"QA customer"});
   assert.equal(table("saved_locations")[0].latitude,point.lat);
-  await worker("auth/profile",{name:"QA plumber",available_from:"08:00",available_to:"20:00"});
+  const registration={name:"QA worker",trade:"plumber",pricing:[{problem_type:"tap",price_min:300,price_max:400}]};
+  await customer("auth/register-worker",registration,403);
+  await worker("auth/register-worker",registration);
+  assert.equal(table("worker_pricing")[0].price_min,300);
+  assert.ok(table("worker_profiles")[0].availability_days.includes("mon"));
+  await worker("auth/profile",{name:"QA plumber"});
   await worker("workers/toggle",{isOnline:true,latitude:11.02,longitude:76.96});
   const profile=await customer("workers/[id]",undefined,200,"GET",{id:workerId});
   assert.equal(profile.data.name,"QA plumber");

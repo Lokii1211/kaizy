@@ -46,15 +46,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ── 1. Update user record ──
-    await supabaseAdmin
+    if(jwt?.userType!=="worker")return NextResponse.json({success:false,error:"Worker account required"},{status:403});
+    if(typeof name!=="string" || !name.trim() || typeof trade!=="string" || !/^[a-z0-9_ -]{1,60}$/i.test(trade) ||
+       !Array.isArray(availabilityDays) || !availabilityDays.length || availabilityDays.some(d=>typeof d!=="string" || !/^(mon|tue|wed|thu|fri|sat|sun)$/i.test(d)) ||
+       !Array.isArray(pricing) || pricing.length>100 || pricing.some(row=>!row || !row.problem_type || !Number.isFinite(row.price_min) || row.price_min<0 || !Number.isFinite(row.price_max) || row.price_max<row.price_min)){
+      return NextResponse.json({success:false,error:"Check name, service, work days and prices"},{status:400});
+    }
+    const {error:userError}=await supabaseAdmin
       .from('users')
       .update({
-        name,
-        user_type: 'worker',
+        name:name.trim().slice(0,100),
       })
       .eq('id', userId);
 
+    if(userError)return NextResponse.json({success:false,error:"Profile not saved"},{status:503});
     // ── 2. Create or update worker_profile ──
     const { error: wpError } = await supabaseAdmin
       .from('worker_profiles')
@@ -67,15 +72,13 @@ export async function POST(req: NextRequest) {
         latitude: latitude || null,
         longitude: longitude || null,
         service_radius_km: serviceRadius,
-        availability_days: availabilityDays,
+        availability_days: availabilityDays.map(d=>d.toLowerCase()),
         available_from: availableFrom,
         available_to: availableTo,
         night_available: nightAvailable,
         is_online: false,
         is_available: true,
-        kaizy_score: 300,
-        avg_rating: 0,
-        total_jobs: 0,
+
         updated_at: new Date().toISOString(),
       });
 
@@ -89,15 +92,9 @@ export async function POST(req: NextRequest) {
 
     // ── 3. Save per-problem-type pricing ──
     if (pricing.length > 0) {
-      // Delete existing and re-insert
-      await supabaseAdmin
-        .from('worker_pricing')
-        .delete()
-        .eq('worker_id', userId);
-
       const pricingRows = pricing.map((p: { trade: string; problem_type: string; price_min: number; price_max: number }) => ({
         worker_id: userId,
-        trade: p.trade,
+        trade,
         problem_type: p.problem_type,
         price_min: p.price_min,
         price_max: p.price_max,
@@ -105,11 +102,11 @@ export async function POST(req: NextRequest) {
 
       const { error: priceError } = await supabaseAdmin
         .from('worker_pricing')
-        .insert(pricingRows);
+        .upsert(pricingRows,{onConflict:"worker_id,trade,problem_type"});
 
       if (priceError) {
         console.error('[register-worker] pricing error:', priceError);
-        // Non-fatal — profile still created
+        return NextResponse.json({success:false,error:"Profile saved. Please retry pricing."},{status:503});
       }
     }
 

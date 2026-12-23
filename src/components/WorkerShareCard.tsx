@@ -29,14 +29,14 @@ export default function WorkerShareCard({ worker, onClose }: WorkerShareCardProp
   const [copied, setCopied] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
-  const profileUrl = `https://kaizy.in/worker/${worker.profileId}`;
+  const profileUrl = `${typeof window!=="undefined"?window.location.origin:""}/worker/${worker.profileId}`;
   const whatsappText = encodeURIComponent(
-    `🔧 *${worker.name}* — Verified ${worker.trade} on Kaizy\n\n` +
+    `🔧 *${worker.name}* — ${worker.trade} on Kaizy\n\n` +
     `⭐ ${worker.rating}/5 rating · ${worker.totalJobs} jobs done\n` +
     `🛡️ ${worker.verified ? 'Aadhaar Verified' : 'Profile Active'}\n` +
     `📍 ${worker.city}\n\n` +
     `Book now: ${profileUrl}\n\n` +
-    `Download Kaizy — India's fairest home services app 🇮🇳`
+    `View available services on Kaizy`
   );
 
   const handleShare = async () => {
@@ -44,7 +44,7 @@ export default function WorkerShareCard({ worker, onClose }: WorkerShareCardProp
       try {
         await navigator.share({
           title: `${worker.name} — ${worker.trade} on Kaizy`,
-          text: `⭐ ${worker.rating}/5 · ${worker.totalJobs} jobs completed · Verified`,
+          text: `⭐ ${worker.rating}/5 · ${worker.totalJobs} jobs completed`,
           url: profileUrl,
         });
       } catch {

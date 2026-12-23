@@ -6,7 +6,7 @@ import { Suspense } from "react";
 import { useTheme } from "@/stores/ThemeStore";
 
 // ============================================================
-// KAIZY LOGIN — Email + Password (OTP login removed)
+// KAIZY LOGIN — Mobile or email + password
 // Modes: login | signup (create password) | forgot (honest stub)
 // ============================================================
 
@@ -39,6 +39,8 @@ function LoginContent() {
   const [experienceYears, setExperienceYears] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [useEmail,setUseEmail]=useState(false);
+  const phoneLogin=mode==="login" && !useEmail;
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -52,13 +54,13 @@ function LoginContent() {
   const passwordOk = password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password);
   const canSubmit =
     mode === "login"
-      ? emailOk && password.length > 0
+      ? (phoneLogin?phoneOk:emailOk) && password.length > 0
       : mode === "signup"
         ? name.trim().length > 0 && emailOk && phoneOk && passwordOk && password === confirm && (userType !== "worker" || skills.length > 0)
         : emailOk;
 
   const switchMode = (m: Mode) => {
-    setMode(m);
+    setMode(m);setUseEmail(false);setPassword("");setConfirm("");setShowPassword(false);
     setError("");
     setNotice("");
   };
@@ -80,7 +82,7 @@ function LoginContent() {
             : "/api/auth/forgot-password";
       const payload =
         mode === "login"
-          ? { email: email.trim(), password }
+          ? (phoneLogin ? {phone,password} : { email: email.trim(), password })
           : mode === "signup"
             ? {
                 name: name.trim(), email: email.trim(), phone, password, userType,
@@ -136,15 +138,15 @@ function LoginContent() {
         <h1 className="text-[26px] font-black text-white leading-tight tracking-tight text-center relative z-10" style={{ fontFamily: "'Epilogue', sans-serif" }}>
           {mode === "forgot"
             ? "Forgot password"
-            : userType === "worker"
+            : mode==="login" ? "Log in to Kaizy" : userType === "worker"
               ? mode === "signup" ? "Join Kaizy as a Worker" : "Worker log in"
               : mode === "signup" ? "Create Customer account" : "Customer log in"}
         </h1>
         <p className="text-[12px] font-semibold mt-1 text-white/80 text-center relative z-10">
-          {userType === "worker" ? "Get jobs near you · Earn with Kaizy" : "Find workers near you"}
+          {mode==="login"?"One login for customers and workers":userType === "worker" ? "Get jobs near you · Earn with Kaizy" : "Find workers near you"}
         </p>
         <div className="flex items-center justify-center gap-2 mt-4 relative z-10 flex-wrap">
-          {["⚡ Nearby jobs", "📍 Tamil Nadu", "🔐 Email + Password"].map(t => (
+          {["⚡ Nearby jobs", "📍 Tamil Nadu", "🔐 Password login"].map(t => (
             <span key={t} className="text-[9px] font-bold px-3 py-1 rounded-full text-white" style={{ background: "rgba(255,255,255,0.18)" }}>
               {t}
             </span>
@@ -221,8 +223,8 @@ function LoginContent() {
               <input
                 type="tel"
                 value={phone}
-                onChange={e => { setPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setError(""); }}
-                className="flex-1 py-[15px] px-2 text-[16px] font-bold tracking-[0.08em] outline-none bg-transparent"
+                onChange={e => { setPhone(e.target.value.replace(/\D/g,"").replace(/^(?:91|0)(?=[6-9]\d{9}$)/,"")); setError(""); }}
+                className="min-w-0 flex-1 py-[15px] px-2 text-[16px] font-bold tracking-[0.08em] outline-none bg-transparent"
                 style={{ color: inputStyle.color, fontFamily: "'JetBrains Mono', monospace" }}
                 placeholder="98765 43210"
                 inputMode="numeric"
@@ -276,30 +278,46 @@ function LoginContent() {
           </>
         )}
 
-        <label className={labelCls} style={{ color: "var(--text-3)" }}>Email</label>
+        {phoneLogin ? <>
+          <label htmlFor="login-phone" className={labelCls} style={{color:"var(--text-2)"}}>Mobile number</label>
+          <div className="flex items-center rounded-[18px] overflow-hidden mb-2" style={inputStyle}>
+            <span className="pl-4 pr-3 border-r font-bold shrink-0">+91</span>
+            <input id="login-phone" name="username" type="tel" autoComplete="username" inputMode="tel"
+              value={phone} placeholder="10-digit number" autoFocus
+              onChange={e=>{setPhone(e.target.value.replace(/\D/g,"").replace(/^(?:91|0)(?=[6-9]\d{9}$)/,""));setError("");}}
+              className="min-w-0 flex-1 py-4 px-3 text-base font-semibold outline-none bg-transparent" />
+          </div>
+          {phone.length>=10 && !phoneOk && <p role="alert" className="text-sm text-red-600">Enter a valid 10-digit Indian mobile number.</p>}
+        </> : <>
+        <label htmlFor="login-email" className={labelCls} style={{ color: "var(--text-3)" }}>Email</label>
         <input
-          type="email"
+          id="login-email" type="email"
           value={email}
           onChange={e => { setEmail(e.target.value); setError(""); }}
           className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
           style={inputStyle}
           placeholder="you@example.com"
-          autoComplete="email"
+          autoComplete={mode==="login"?"username":"email"}
           autoFocus={mode === "login"}
         />
 
+        </>}
+        {mode==="login" && <button type="button" className="block mb-3 py-2 underline text-sm font-semibold"
+            onClick={()=>{setUseEmail(!useEmail);setError("");setShowPassword(false);setPassword("");}}>
+            {useEmail?"Use mobile number instead":"Use email instead"}
+        </button>}
         {mode !== "forgot" && (
           <>
-            <label className={labelCls} style={{ color: "var(--text-3)" }}>
+            <label htmlFor="login-password" className={labelCls} style={{ color: "var(--text-3)" }}>
               {mode === "signup" ? "Create password" : "Password"}
             </label>
             <div className="flex items-center rounded-[18px] overflow-hidden mb-2" style={inputStyle}>
               <input
-                type={showPassword ? "text" : "password"}
+                id="login-password" type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={e => { setPassword(e.target.value); setError(""); }}
                 onKeyDown={e => { if (e.key === "Enter" && canSubmit && !loading) submit(); }}
-                className="flex-1 py-[15px] px-4 text-[15px] font-bold outline-none bg-transparent"
+                className="min-w-0 flex-1 py-[15px] px-4 text-[16px] font-bold outline-none bg-transparent"
                 style={{ color: inputStyle.color }}
                 placeholder={mode === "signup" ? "Min 8 characters, letter + number" : "Your password"}
                 autoComplete={mode === "signup" ? "new-password" : "current-password"}
@@ -361,7 +379,7 @@ function LoginContent() {
           {loading
             ? "Please wait..."
             : mode === "login"
-              ? userType === "worker" ? "Worker log in →" : "Customer log in →"
+              ? "Log in →"
               : mode === "signup"
                 ? userType === "worker" ? "Create Worker account →" : "Create Customer account →"
                 : "Reset password"}

@@ -11,7 +11,7 @@ import WorkerShareCard from "@/components/WorkerShareCard";
 // ============================================================
 
 interface UserProfile {
-  name: string; phone: string; user_type: string;
+  id:string;name: string; phone: string; user_type: string;
   trade?: string; experience_years?: number;
   avg_rating?: number; total_jobs?: number; kaizy_score?: number;
   aadhaar_verified?: boolean; skill_verified?: boolean;
@@ -46,7 +46,7 @@ export default function KaizyPassPage() {
 
   useEffect(() => {
     fetch("/api/auth/me").then(r => r.json()).then(j => {
-      if (j.success && j.data) setUser(j.data);
+      if (j.success && j.data) setUser({...j.data,...j.data.worker_profile,skill_verified:!!j.data.worker_profile?.cert_verified});
     }).catch(() => {}).finally(() => setLoading(false));
   }, []);
 
@@ -54,10 +54,11 @@ export default function KaizyPassPage() {
   const initials = name.split(" ").map(w => w[0]).join("").toUpperCase().slice(0, 2);
   const trade = user?.trade || "Worker";
   const exp = user?.experience_years || 0;
-  const rating = user?.avg_rating || 0;
+  const rating = Number(user?.avg_rating) || 0;
   const jobs = user?.total_jobs || 0;
   const ks = user?.kaizy_score || 0;
-  const kaizyId = `KZ-CBE-${String(Math.abs(name.charCodeAt(0) * 137 + jobs * 17) % 9999).padStart(4, "0")}-24`;
+  const kaizyId=user?.id || "";
+  const profileUrl=typeof window!=="undefined"?window.location.origin+"/worker/"+kaizyId:"";
 
   const verificationLevels = [
     { label: "Identity", icon: "🪪", verified: user?.aadhaar_verified || false, color: "var(--success)" },
@@ -70,11 +71,11 @@ export default function KaizyPassPage() {
   const earnedBadges = badges.filter(b => b.earned);
 
   const handleShare = async () => {
-    const shareText = `${name} — Verified ${trade} on Kaizy\n⭐ ${rating.toFixed(1)} rating · ${jobs} jobs done\n🏅 KaizyScore: ${ks}\n🆔 ${kaizyId}\n\nBook me on Kaizy: https://kaizy.com/worker/${kaizyId}`;
+    const shareText = `${name} — ${trade} on Kaizy\n⭐ ${rating.toFixed(1)} rating · ${jobs} jobs done\n🏅 KaizyScore: ${ks}\n🆔 ${kaizyId.slice(0,8)}\n\nBook me on Kaizy: ${profileUrl}`;
 
     if (navigator.share) {
       try {
-        await navigator.share({ title: `${name} — KaizyPass`, text: shareText, url: `https://kaizy.com/worker/${kaizyId}` });
+        await navigator.share({ title: `${name} — KaizyPass`, text: shareText, url: `${profileUrl}` });
         setShareSuccess(true);
         setTimeout(() => setShareSuccess(false), 2000);
       } catch {}
@@ -111,7 +112,7 @@ export default function KaizyPassPage() {
         <h1 className="text-[14px] font-black tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
           KaizyPass
         </h1>
-        <button onClick={handleShare} aria-label="Share KaizyPass"
+        <button disabled={!kaizyId} onClick={handleShare} aria-label="Share KaizyPass"
                 className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
                 style={{ background: "var(--bg-surface)" }}>
           <span className="text-[14px]">{shareSuccess ? "✅" : "📤"}</span>
@@ -139,7 +140,7 @@ export default function KaizyPassPage() {
                 {tradeIcons[trade.toLowerCase()] || "🔧"} {trade} · {exp}+ yrs experience
               </p>
               <p className="text-[10px] font-bold text-white/50 mt-0.5" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-                {kaizyId}
+                {kaizyId.slice(0,8)}
               </p>
             </div>
           </div>
@@ -194,7 +195,7 @@ export default function KaizyPassPage() {
               KaizyScore™
             </p>
             <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>
-              {ks >= 700 ? "🟢 Credit Ready — Eligible for ₹50K loan" :
+              {ks >= 700 ? "Strong service record" :
                ks >= 500 ? "🟡 Building — Keep completing jobs" :
                "🔴 Getting Started — Complete more jobs"}
             </p>
@@ -241,7 +242,7 @@ export default function KaizyPassPage() {
       {/* ═══ SHARE OPTIONS (bottom bar) ═══ */}
       <div className="fixed bottom-0 left-0 right-0 p-4 z-40 flex gap-2"
            style={{ background: "var(--bg-app)", borderTop: "1px solid var(--border-1)" }}>
-        <button onClick={() => setShowShareCard(true)}
+        <button disabled={!kaizyId} onClick={() => setShowShareCard(true)}
                 className="flex-1 rounded-[14px] py-3.5 text-[12px] font-bold text-white active:scale-95 transition-transform"
                 style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}>
           📤 Share KaizyPass

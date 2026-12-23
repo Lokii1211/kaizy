@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
         const profile=hours.find(h=>h.id===workers[i].id);
         const from=profile?.available_from?.slice(0,5)||"00:00",to=profile?.available_to?.slice(0,5)||"24:00";
         const open=from<=to?hhmm>=from && hhmm<to:hhmm>=from || hhmm<to;
-        if(!profile || (profile.availability_days?.length && !profile.availability_days.includes(day))
+        if(!profile || (profile.availability_days?.length && !profile.availability_days.some((value:string)=>value.toLowerCase()===day))
            || (!open && !(profile.night_available && (hhmm>="20:00"||hhmm<"06:00"))))workers.splice(i,1);
       }
       if(!workers.length)return NextResponse.json({success:false,error:"Outside available hours. Choose another time or worker."},{status:409});

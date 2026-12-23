@@ -35,6 +35,7 @@ export async function POST(request: NextRequest) {
     }
     if(name!==undefined && (typeof name!=="string" || !name.trim() || name.trim().length>100))return NextResponse.json({success:false,error:"Enter a valid name"},{status:400});
     if(address && ((lat!=null || lng!=null) && (lat==null || lng==null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng)) || Math.abs(Number(lat))>90 || Math.abs(Number(lng))>180)))return NextResponse.json({success:false,error:"Invalid location"},{status:400});
+    if(availability_days!==undefined && (!Array.isArray(availability_days) || !availability_days.length || availability_days.some(d=>typeof d!=="string" || !/^(mon|tue|wed|thu|fri|sat|sun)$/i.test(d))))return NextResponse.json({success:false,error:"Choose work days"},{status:400});
     const userId = jwt.sub;
     const supabase = getSupabase();
 
@@ -82,7 +83,7 @@ export async function POST(request: NextRequest) {
     // 3. Update worker schedule if provided
     if (availability_days || available_from || available_to || night_available !== undefined) {
       const scheduleData: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (availability_days) scheduleData.availability_days = availability_days;
+      if (availability_days) scheduleData.availability_days = availability_days.map((d:string)=>d.toLowerCase());
       if (available_from) scheduleData.available_from = available_from;
       if (available_to) scheduleData.available_to = available_to;
       if (night_available !== undefined) scheduleData.night_available = night_available;

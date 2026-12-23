@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
           kaizy_score: workerProfile.kaizy_score,
           aadhaar_verified: workerProfile.aadhaar_verified,
           upi_id: workerProfile.upi_id,
-          availability_days: workerProfile.availability_days,
+          availability_days: workerProfile.availability_days?.map((d:string)=>d.toLowerCase()),
           available_from: workerProfile.available_from,
           available_to: workerProfile.available_to,
           night_available: workerProfile.night_available,

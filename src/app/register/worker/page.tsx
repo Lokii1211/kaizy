@@ -535,7 +535,7 @@ export default function WorkerRegisterPage() {
           <div className="space-y-4">
             <div className="rounded-2xl p-3" style={{ background: "var(--success-tint)" }}>
               <p className="text-[11px] font-bold" style={{ color: "var(--success)" }}>
-                💰 Kaizy sends earnings directly to your UPI. No bank details needed.
+                💰 Review payment status on the invoice after each job.
               </p>
             </div>
 
