@@ -347,11 +347,11 @@ function HirerHomePage() {
       <h1>{label("Who do you need nearby?","அருகில் யார் தேவை?")}</h1>
       <form action="/search" className="flex items-center rounded-2xl bg-white px-3 gap-2 text-slate-900">
         <button aria-label={label("Search","தேடு")}><Search size={22}/></button>
-        <input name="q" aria-label={label("Service or name","சேவை அல்லது பெயர்")} className="flex-1 min-w-0 py-4 text-base" placeholder={label("Try plumber or AC repair","பிளம்பர் அல்லது ஏசி பழுது")}/>
+        <input name="q" aria-label={label("Service or name","சேவை அல்லது பெயர்")} className="flex-1 min-w-0 py-4 text-base" placeholder={label("Try plumber or AC repair","பிளம்பர், ஏசி பழுது")}/>
         <button type="button" aria-label={label("Voice search","குரல் தேடல்")} aria-pressed={isVoiceListening} onClick={handleMicClick}><Mic color={isVoiceListening?"red":"currentColor"}/></button>
       </form>
-      <div className="flex flex-wrap gap-2 mt-3">
-        <select aria-label={label("Browse by city","நகரம்")} className="min-w-0 flex-1 rounded-xl px-2" value={city?.name || ""} onChange={e=>choose(cities.find(c=>c.name===e.target.value))}>
+      <div className="flex flex-wrap gap-2 mt-3 max-[419px]:flex-col">
+        <select aria-label={label("Browse by city","நகரம்")} className="min-w-0 flex-1 rounded-xl px-2 max-[419px]:w-full max-[419px]:flex-none" value={city?.name || ""} onChange={e=>choose(cities.find(c=>c.name===e.target.value))}>
           <option value="">{label("Browse by city","நகரம் தேர்வு")}</option>
           {cities.map(c=><option key={c.name} value={c.name}>{ta?c.ta:c.name}</option>)}
         </select>

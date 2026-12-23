@@ -141,10 +141,10 @@ function LoginContent() {
               : mode === "signup" ? "Create Customer account" : "Customer log in"}
         </h1>
         <p className="text-[12px] font-semibold mt-1 text-white/80 text-center relative z-10">
-          {userType === "worker" ? "Get jobs near you · Earn with Kaizy" : "Book verified workers near you"}
+          {userType === "worker" ? "Get jobs near you · Earn with Kaizy" : "Find workers near you"}
         </p>
         <div className="flex items-center justify-center gap-2 mt-4 relative z-10 flex-wrap">
-          {["⚡ Instant Dispatch", "🛡️ Verified KYC", "🔐 Email + Password"].map(t => (
+          {["⚡ Nearby jobs", "📍 Tamil Nadu", "🔐 Email + Password"].map(t => (
             <span key={t} className="text-[9px] font-bold px-3 py-1 rounded-full text-white" style={{ background: "rgba(255,255,255,0.18)" }}>
               {t}
             </span>
@@ -393,10 +393,10 @@ function LoginContent() {
           </>
         )}
 
-        <p className="text-[9px] text-center mt-auto pt-6" style={{ color: "var(--text-3)" }}>
+        <p className="text-xs leading-6 text-center mt-auto pt-6" style={{ color: "var(--text-3)" }}>
           By continuing you agree to Kaizy&apos;s{" "}
-          <span style={{ color: "var(--brand)" }}>Terms of Service</span> and{" "}
-          <span style={{ color: "var(--brand)" }}>Privacy Policy</span>
+          <a className="underline font-semibold" href="/terms">Terms of Service</a> and{" "}
+          <a className="underline font-semibold" href="/privacy">Privacy Policy</a>
         </p>
       </div>
     </div>
