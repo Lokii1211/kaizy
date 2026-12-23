@@ -9,8 +9,8 @@ const negTags = ["✗ Late","✗ Overcharged","✗ Rude","✗ Messy"];
 
 function ReviewContent() {
   const searchParams = useSearchParams();
-  const [rating, setRating] = useState(4);
-  const [selPos, setSelPos] = useState<number[]>([0,1]);
+  const [rating, setRating] = useState(0);
+  const [selPos, setSelPos] = useState<number[]>([]);
   const [selNeg, setSelNeg] = useState<number[]>([]);
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -18,44 +18,35 @@ function ReviewContent() {
   // Read from query params, fall back to sessionStorage
   const [workerName, setWorkerName] = useState("Worker");
   const [trade, setTrade] = useState("Service");
-  const [amount, setAmount] = useState("600");
+  const [amount, setAmount] = useState("0");
   const [bookingId, setBookingId] = useState("");
   const [jobId, setJobId] = useState("");
   const [comment, setComment] = useState("");
 
-  useEffect(() => {
-    const qWorker = searchParams.get("worker");
-    const qTrade = searchParams.get("trade");
-    const qAmount = searchParams.get("amount");
-    const qBookingId = searchParams.get("bookingId");
-    const qJobId = searchParams.get("jobId");
-
-    // Try sessionStorage fallback
-    let stored: { name?: string; trade?: string; amount?: string; bookingId?: string; jobId?: string } = {};
-    try {
-      const raw = sessionStorage.getItem("kaizy_booked_worker");
-      if (raw) stored = JSON.parse(raw);
-    } catch {}
-
-    const bid = qBookingId || stored.bookingId || "";
-    if (bid) {
-      window.location.replace(`/hirer/review/${bid}`);
-      return;
-    }
-
-    setWorkerName(qWorker || stored.name || "Worker");
-    setTrade(qTrade || stored.trade || "Service");
-    setAmount(qAmount || stored.amount || "600");
-    setBookingId(bid);
-    setJobId(qJobId || stored.jobId || "");
-  }, [searchParams]);
+  const [problem,setProblem]=useState("");
+  useEffect(()=>{
+    const id=searchParams.get("bookingId");
+    if(!id){setProblem("Select a completed booking.");return;}
+    let active=true;
+    fetch("/api/bookings/status?id="+encodeURIComponent(id),{cache:"no-store"}).then(res=>res.json()).then(({success,data})=>{
+      if(!active)return;
+      if(!success || !["completed","paid","confirmed"].includes(data.status))throw Error();
+      setWorkerName(data.worker_name || "Worker");
+      setTrade(data.job?.trade || "Service");
+      setAmount(String(data.total_amount || 0));
+      setBookingId(data.id);
+    }).catch(()=>{if(active)setProblem("Completed booking unavailable.");});
+    return ()=>{active=false;};
+  },[searchParams]);
+  if(problem)return <Link className="block p-6 underline" href="/my-bookings">{problem} My bookings</Link>;
+  if(!bookingId)return <LoadingShell/>;
 
   const workerInitial = workerName.charAt(0).toUpperCase();
 
   const handleSubmitReview = async () => {
     setSubmitting(true);
     try {
-      await fetch("/api/reviews", {
+      const response=await fetch("/api/reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -68,8 +59,10 @@ function ReviewContent() {
           negative_tags: selNeg.map(i => negTags[i]),
         }),
       });
+      const result=await response.json();
+      if(!response.ok || !result.success){setSubmitting(false);alert(result.error || "Review not saved");return;}
     } catch {
-      // Don't block the user if review submission fails
+      setSubmitting(false);alert("Review not confirmed. Please check your connection.");return;
     }
     setSubmitting(false);
     setSubmitted(true);
@@ -83,7 +76,7 @@ function ReviewContent() {
           <span className="text-white text-[32px]">✓</span>
         </div>
         <h1 className="text-[24px] font-black" style={{ color: "var(--text-1)" }}>Thank You! 🌟</h1>
-        <p className="text-[14px] mt-2 text-center" style={{ color: "var(--text-3)" }}>₹{parseInt(amount).toLocaleString("en-IN")} released to {workerName.split(" ")[0]} instantly</p>
+        <p className="text-[14px] mt-2 text-center" style={{ color: "var(--text-3)" }}>Your review was saved.</p>
         <Link href="/" className="mt-8 rounded-[14px] px-8 py-4 text-[15px] font-black text-white"
               style={{ background: "var(--brand)", boxShadow: "var(--shadow-brand)" }}>Back to Home</Link>
       </div>
@@ -102,7 +95,7 @@ function ReviewContent() {
         <p className="text-[11px]" style={{ color: "var(--text-3)" }}>{trade} · ₹{parseInt(amount).toLocaleString("en-IN")}</p></div>
       </div>
       <div className="flex justify-center gap-2 px-4 py-3 text-[32px]">
-        {[1,2,3,4,5].map(s => (<button key={s} onClick={() => setRating(s)} className="active:scale-110">{s <= rating ? "⭐" : "☆"}</button>))}
+        {[1,2,3,4,5].map(s => (<button key={s} aria-label={s+" stars"} aria-pressed={rating===s} onClick={() => setRating(s)} className="active:scale-110">{s <= rating ? "⭐" : "☆"}</button>))}
       </div>
       <div className="px-4">
         <p className="text-[11px] font-bold mb-2" style={{ color: "var(--text-3)" }}>What went well?</p>
@@ -133,11 +126,11 @@ function ReviewContent() {
         />
       </div>
       <div className="mx-4 mt-3">
-        <button onClick={handleSubmitReview} disabled={submitting}
+        <button onClick={handleSubmitReview} disabled={submitting || !rating}
                 className="w-full rounded-[12px] py-[14px] text-center active:scale-[0.98] disabled:opacity-60"
                 style={{ background: "var(--brand)", boxShadow: "var(--shadow-brand)" }}>
-          <p className="text-[13px] font-black text-white">{submitting ? "Submitting..." : `Submit Review & Release ₹${parseInt(amount).toLocaleString("en-IN")}`}</p>
-          <p className="text-[10px] mt-[3px]" style={{ color: "rgba(255,255,255,0.6)" }}>Payment sent to {workerName.split(" ")[0]} immediately</p>
+          <p className="text-[13px] font-black text-white">{submitting ? "Submitting..." : "Submit review"}</p>
+          <p className="text-[10px] mt-[3px]" style={{ color: "rgba(255,255,255,0.6)" }}>Your rating is separate from payment.</p>
         </button>
       </div>
     </div>

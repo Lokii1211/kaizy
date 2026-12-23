@@ -87,7 +87,15 @@ export async function getUserFromRequest(
 ): Promise<JWTPayload | null> {
   const tokenCookie = cookies.get('kaizy_token');
   if (!tokenCookie?.value) return null;
-  return verifyJWT(tokenCookie.value);
+  const user=await verifyJWT(tokenCookie.value);
+  if(!user || !Number.isFinite(user.iat))return null;
+  try {
+    const { getSupabase }=await import("./supabase");
+    const {data,error}=await getSupabase().from("users").select("is_active,user_type,password_set_at").eq("id",user.sub).maybeSingle();
+    if(error || !data?.is_active || data.user_type!==user.userType)return null;
+    if(data.password_set_at && Math.floor(Date.parse(data.password_set_at)/1000)>user.iat)return null;
+    return user;
+  }catch{return null;}
 }
 
 /**

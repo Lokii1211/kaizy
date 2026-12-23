@@ -52,7 +52,12 @@ export async function POST(req: NextRequest) {
     };
 
     const range = bounds[complexityLevel] || bounds.medium;
-    const clampedAmount = Math.max(range.min, Math.min(range.max, suggestedAmount));
+    if(!Number.isSafeInteger(suggestedAmount) || suggestedAmount<range.min || suggestedAmount>range.max ||
+      typeof diagnosis!=="string" || !diagnosis.trim() || diagnosis.length>1500 ||
+      (partsNeeded!=null && (!Array.isArray(partsNeeded) || partsNeeded.length>50 || partsNeeded.some(p=>!p || !Number.isSafeInteger(p.cost) || p.cost<0 || p.cost>100000)))) {
+      return NextResponse.json({success:false,error:"Check quote amount, diagnosis and parts."},{status:400});
+    }
+    const clampedAmount=suggestedAmount;
 
     // Calculate parts total
     const partsCost = (partsNeeded || []).reduce((sum, p) => sum + (p.cost || 0), 0);
@@ -80,18 +85,12 @@ export async function POST(req: NextRequest) {
       .eq('id', workerId)
       .single();
 
-    // Save quote to booking
-    await supabaseAdmin.from('bookings').update({
-      worker_diagnosis: diagnosis,
-      complexity_level: complexityLevel,
-      quoted_amount: clampedAmount,
-      parts_cost: partsCost,
-      parts_list: partsNeeded || [],
-      total_quoted: totalQuote,
-      estimated_duration: estimatedDuration,
-      quote_sent_at: new Date().toISOString(),
-      status: 'quote_sent',
-    }).eq('id', bookingId);
+    const {data:saved,error:saveError}=await supabaseAdmin.from("bookings").update({
+      worker_diagnosis:diagnosis.trim(),worker_quote:clampedAmount,parts_cost:partsCost,
+      quote_sent_at:new Date().toISOString(),status:"quote_sent"
+    }).eq("id",bookingId).eq("worker_id",workerId).in("status",["arrived","quote_rejected"])
+      .is("quote_approved_at",null).select("id").maybeSingle();
+    if(saveError || !saved)return NextResponse.json({success:false,error:"Quote not saved. Check booking status."},{status:409});
 
     // Notify hirer with quote
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -112,7 +111,7 @@ export async function POST(req: NextRequest) {
           totalQuote,
           estimatedDuration,
         }
-      );
+      ).catch(()=>console.warn("Quote notification unavailable"));
     }
 
     return NextResponse.json({
@@ -168,67 +167,18 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Unauthorized: Only the booking customer can approve or reject quotes' }, { status: 403 });
     }
 
-    if (action === 'approve') {
-      // Hirer approved → update booking to in_progress, charge escrow
-      await supabaseAdmin.from('bookings').update({
-        status: 'in_progress',
-        quote_approved_at: new Date().toISOString(),
-        total_amount: booking.total_quoted || booking.quoted_amount,
-      }).eq('id', bookingId);
-
-      // Notify worker
-      if (booking.worker_id) {
-        await createNotification(
-          booking.worker_id,
-          'QUOTE_APPROVED',
-          '✅ Customer approved your quote!',
-          `₹${booking.total_quoted || booking.quoted_amount} confirmed. Start the work.`,
-          { bookingId }
-        );
-      }
-
-      return NextResponse.json({
-        success: true,
-        data: {
-          bookingId,
-          status: 'in_progress',
-          approvedAmount: booking.total_quoted || booking.quoted_amount,
-          message: 'Quote approved! Work can begin.',
-        },
-      });
-    } else if (action === 'reject') {
-      // Hirer rejected → only visit charge applies
-      const visitCharge = Number(booking.visit_charge) || 49;
-
-      await supabaseAdmin.from('bookings').update({
-        status: 'quote_rejected',
-        total_amount: visitCharge,
-        quote_rejected_at: new Date().toISOString(),
-      }).eq('id', bookingId);
-
-      // Notify worker
-      if (booking.worker_id) {
-        await createNotification(
-          booking.worker_id,
-          'QUOTE_REJECTED',
-          '❌ Customer declined the quote',
-          `Visit charge ₹${visitCharge} will be paid. Job ended.`,
-          { bookingId, hirerId }
-        );
-      }
-
-      return NextResponse.json({
-        success: true,
-        data: {
-          bookingId,
-          status: 'quote_rejected',
-          visitChargePaid: visitCharge,
-          message: `Quote rejected. Visit charge ₹${visitCharge} paid to worker.`,
-        },
-      });
-    }
-
-    return NextResponse.json({ success: false, error: 'Invalid action' }, { status: 400 });
+    if(!["approve","reject"].includes(action))return NextResponse.json({success:false,error:"Invalid action"},{status:400});
+    const total=Number(booking.worker_quote)+Number(booking.parts_cost || 0);
+    if(booking.status!=="quote_sent" || !Number.isSafeInteger(total) || total<=0 || body.amount!==total)
+      return NextResponse.json({success:false,error:"Quote changed. Review the latest amount."},{status:409});
+    const approve=action==="approve";
+    const status=approve?"arrived":"quote_rejected";
+    const updates=approve?{status,total_amount:total,quote_approved_at:new Date().toISOString()}:{status};
+    const {data:saved,error:saveError}=await supabaseAdmin.from("bookings").update(updates)
+      .eq("id",bookingId).eq("status","quote_sent").eq("worker_quote",booking.worker_quote)
+      .eq("parts_cost",booking.parts_cost).eq("quote_sent_at",booking.quote_sent_at).select("id").maybeSingle();
+    if(saveError || !saved)return NextResponse.json({success:false,error:"Quote changed. Refresh and retry."},{status:409});
+    return NextResponse.json({success:true,data:{status,approvedAmount:approve?total:null}});
   } catch (error) {
     console.error('[quote approve/reject error]', error);
     return NextResponse.json({ success: false, error: 'Failed to process' }, { status: 500 });

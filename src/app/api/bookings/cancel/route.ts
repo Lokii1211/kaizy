@@ -112,12 +112,12 @@ export async function POST(req: NextRequest) {
     const updates = {
       status: 'cancelled',
       cancelled_at: now.toISOString(),
-      cancellation_reason: reason || 'User cancelled',
-      cancelled_by: cancelledBy || 'hirer',
-      cancellation_fee: cancellationFee,
+      cancel_reason: reason || 'User cancelled',
     };
 
-    await supabaseAdmin.from('bookings').update(updates).eq('id', bookingId);
+    const {data:saved,error:cancelError}=await supabaseAdmin.from('bookings').update(updates)
+      .eq('id',bookingId).eq('status',booking.status).select('id').maybeSingle();
+    if(cancelError || !saved)return NextResponse.json({success:false,error:"Booking changed. Refresh before cancelling."},{status:409});
 
     // Update job status too
     if (booking.job_id) {

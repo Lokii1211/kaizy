@@ -83,7 +83,7 @@ function TrackingContent() {
   const [status, setStatus] = useState<TrackingData["status"]>("waiting");
   const [loading, setLoading] = useState(true);
   const [bookingAmount, setBookingAmount] = useState(0);
-  const [paymentDone, setPaymentDone] = useState(false);
+  const [workerPhone,setWorkerPhone]=useState("");
   const [quoteData, setQuoteData] = useState<QuoteData | null>(null);
   const [bookingStatusExt, setBookingStatusExt] = useState<string>("");
   const [quoteProcessing, setQuoteProcessing] = useState(false);
@@ -153,10 +153,13 @@ function TrackingContent() {
       if (bookingJson.success && bookingJson.data) {
         const bk = bookingJson.data;
         setBookingStatusExt(bk.status || "");
+        setWorkerPhone(bk.worker_phone || "");
+        setBookingAmount(Number(bk.total_amount)||0);
+        if(bk.status!=="quote_sent")setQuoteData(null);
         if (bk.job?.latitude!=null && bk.job?.longitude!=null) setUserPos({lat:Number(bk.job.latitude),lng:Number(bk.job.longitude)});
         if(["accepted","en_route","arrived","cancelled","completed"].includes(bk.status)) setStatus(bk.status);
         if(bk.status==="in_progress") setStatus("working");
-        if(bk.status==="completed")setShowPayment(bk.payment_status!=="paid");
+        if(bk.status==="completed")setShowPayment(!["captured","released","refunded"].includes(bk.payment_status));
         if (bk.status === "quote_sent" && bk.worker_diagnosis) {
           setQuoteData({
             diagnosis: bk.worker_diagnosis,
@@ -218,7 +221,7 @@ function TrackingContent() {
   // Fallback poll every 15s
   useEffect(() => {
     if (!bookingId) return;
-    pollRef.current = setInterval(fetchTracking, 15000);
+    pollRef.current = setInterval(fetchTracking, 6000);
     return () => clearInterval(pollRef.current);
   }, [bookingId, fetchTracking]);
 
@@ -292,29 +295,20 @@ function TrackingContent() {
     if (!bookingId || quoteProcessing) return;
     setQuoteProcessing(true);
     try {
-      await fetch("/api/bookings/quote", {
+      const response=await fetch("/api/bookings/quote", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId, action }),
+        body: JSON.stringify({bookingId,action,amount:quoteData?.amount}),
       });
+      const reply=await response.json();
+      if(!response.ok || !reply.success) throw Error();
       setQuoteData(null);
-      setBookingStatusExt(action === "approve" ? "in_progress" : "quote_rejected");
+      setBookingStatusExt(reply.data.status);
+      await fetchTracking();
     } catch (e) {
-      console.error("[quote action]", e);
+      alert("Quote update not confirmed. Check the current price and retry.");
     }
     setQuoteProcessing(false);
-  };
-
-  const handlePayment = async (method: "cash" | "upi") => {
-    if (!bookingId) return;
-    try {
-      await fetch("/api/bookings/update", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId, status: "paid", paymentMethod: method, paymentAmount: bookingAmount }),
-      });
-    } catch {}
-    setPaymentDone(true);
   };
 
   if (!bookingId) {
@@ -324,24 +318,6 @@ function TrackingContent() {
         <h1 className="text-[20px] font-black mb-2" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>No Active Booking</h1>
         <p className="text-[12px] text-center mb-6" style={{ color: "var(--text-3)" }}>Start a booking to track your worker in real time.</p>
         <Link href="/booking" className="rounded-[16px] px-8 py-3.5 text-[13px] font-black text-white" style={{ background: "var(--gradient-cta)" }}>Book Now</Link>
-      </div>
-    );
-  }
-
-  if (paymentDone) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6" style={{ background: "var(--bg-app)" }}>
-        <div className="text-center mb-6">
-          <div className="text-[64px] mb-3">🎉</div>
-          <h1 className="text-[24px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>Payment Done!</h1>
-          <p className="text-[13px] mt-2 font-medium" style={{ color: "var(--text-3)" }}>How was {worker?.name || "the worker"}?</p>
-        </div>
-        <Link href={`/booking/review?bookingId=${bookingId}`}
-          className="w-full max-w-xs rounded-[16px] py-4 text-center text-[14px] font-black text-white block mb-3"
-          style={{ background: "var(--gradient-cta)" }}>
-          Leave a Review ⭐
-        </Link>
-        <Link href="/my-bookings" className="text-[12px] font-bold" style={{ color: "var(--text-3)" }}>View My Bookings</Link>
       </div>
     );
   }
@@ -436,7 +412,7 @@ function TrackingContent() {
         </div>
 
         {/* OTP — always visible so customer can share with worker */}
-        {tracking?.otp && status === "arrived" && (
+        {tracking?.otp && status === "arrived" && bookingStatusExt==="arrived" && bookingAmount>0 && (
           <div className="mt-3 rounded-[14px] p-3 flex items-center justify-between"
             style={{ background: status === "arrived" ? "rgba(245,158,11,0.12)" : "var(--bg-surface)", border: status === "arrived" ? "1px solid rgba(245,158,11,0.3)" : "none" }}>
             <div>
@@ -548,26 +524,9 @@ function TrackingContent() {
       )}
 
       {/* Payment card — when completed */}
-      {status === "completed" && !showPayment && (
-        <div className="mx-4 mt-3 rounded-[20px] p-4 shrink-0" style={{ background: "var(--bg-card)" }}>
-          <p className="text-[13px] font-black mb-3" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>Job Complete — Pay Worker</p>
-          <p className="text-[24px] font-black mb-4" style={{ color: "var(--success)", fontFamily: "'JetBrains Mono',monospace" }}>
-            ₹{bookingAmount || "—"}
-          </p>
-          <div className="grid grid-cols-2 gap-3">
-            <button onClick={() => handlePayment("cash")}
-              className="rounded-[14px] py-3 text-[13px] font-black active:scale-95 transition-transform"
-              style={{ background: "var(--success)", color: "white" }}>
-              💵 Cash
-            </button>
-            <button onClick={() => handlePayment("upi")}
-              className="rounded-[14px] py-3 text-[13px] font-black active:scale-95 transition-transform"
-              style={{ background: "var(--gradient-cta)", color: "#FFFFFF" }}>
-              📱 UPI
-            </button>
-          </div>
-        </div>
-      )}
+      {status==="completed" && <Link className="mx-4 my-3 p-4 rounded-xl bg-orange-500 text-black text-center font-bold" href={"/kaizypay?bookingId="+encodeURIComponent(bookingId)}>
+        {showPayment && bookingAmount>0?"Review payment · ₹"+bookingAmount:"Check payment status"}
+      </Link>}
 
       {/* Quick actions row */}
       <div className="mx-4 mt-3 mb-6 grid grid-cols-3 gap-2.5 shrink-0">
@@ -577,7 +536,7 @@ function TrackingContent() {
           <span className="text-[18px]">💬</span>
           <span className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>Chat</span>
         </button>
-        <a href={`tel:${tracking?.worker?.id}`}
+        <a hidden={!workerPhone} href={workerPhone?"tel:"+workerPhone:undefined}
           className="rounded-[14px] py-3 flex flex-col items-center gap-1"
           style={{ background: "var(--bg-card)" }}>
           <span className="text-[18px]">📞</span>

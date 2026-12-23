@@ -113,18 +113,11 @@ export async function GET(
     const tagFrequencies: Record<string, number> = {};
 
     try {
-      const { data: bookings } = await supabase
-        .from("bookings")
-        .select("job_id")
-        .eq("worker_id", id);
-
-      const jobIds = (bookings || []).map((b) => b.job_id).filter(Boolean);
-
-      if (jobIds.length > 0) {
+      {
         const { data: rawReviews } = await supabase
           .from("reviews")
           .select("id, rating, comment, tags, positive_tags, created_at, reviewer_id, users:reviewer_id(name, profile_photo)")
-          .in("job_id", jobIds)
+          .eq("worker_id",id).eq("is_visible",true)
           .order("created_at", { ascending: false })
           .limit(20);
 

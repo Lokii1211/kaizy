@@ -72,7 +72,7 @@ export function normalizePhone(rawPhone: string): string {
 /**
  * SMS Fallback sender via Twilio or Fast2SMS
  */
-async function sendSMSFallback(phone: string, otp: string): Promise<boolean> {
+export async function sendSMSFallback(phone: string, otp: string): Promise<boolean> {
   const cleanPhone = normalizePhone(phone);
 
   // 1. Try Twilio if configured

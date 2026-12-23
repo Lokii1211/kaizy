@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Booking already paid' }, { status: 409 });
     }
 
+    if(existing.checkout_mode && existing.checkout_mode!==mode)return NextResponse.json({success:false,error:"Payment mode changed"},{status:409});
+    if(!["completed","confirmed"].includes(existing.status))return NextResponse.json({success:false,error:"Job must be complete"},{status:409});
     if (!dummy) {
       try {
         if (!await hasCapturedPayment(paymentId, orderId, Number(existing.total_amount))) {
@@ -85,7 +87,7 @@ export async function POST(req: NextRequest) {
         payment_status: 'captured',
       })
       .eq('id', bookingId)
-      .eq('total_amount', existing.total_amount)
+      .eq('total_amount', existing.total_amount).eq("status",existing.status)
       .eq('razorpay_order_id', orderId)
       .eq('payment_status', 'order_created')
       .select()

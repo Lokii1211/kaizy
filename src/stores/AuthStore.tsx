@@ -90,6 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setUserTypeState(null);
     try {
+      for(const key of ["kaizy_booking_state","kaizy_active_job","kaizy_booking_form_state","kaizy_booking_location","kaizy_booked_worker","kaizy_selected_worker","kaizy_verified_location"])sessionStorage.removeItem(key);
       localStorage.removeItem("kaizy_user_id");
       localStorage.removeItem("kaizy_user_type");
       localStorage.removeItem("kaizy_user_phone");

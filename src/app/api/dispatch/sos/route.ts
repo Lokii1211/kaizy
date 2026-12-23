@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
     if (!jwt?.sub) {
       return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
     }
+    if(jwt.userType!=="hirer")return NextResponse.json({success:false,error:"Customer required"},{status:403});
     const hirerId = jwt.sub;
     const unavailable = dbUnavailableIfUnconfigured(SOS_FALLBACK);
     if (unavailable) return unavailable;

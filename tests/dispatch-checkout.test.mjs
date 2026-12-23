@@ -51,7 +51,7 @@ async function run(path, options = {}) {
     'next/server': { NextResponse: Response },
     '@/lib/api-errors': { dbUnavailableIfUnconfigured: () => null, serviceUnavailable: unavailable, dbErrorResponse: unavailable },
     '@/lib/supabase': { getSupabase: () => db, supabaseAdmin: db },
-    '@/lib/auth': { getUserFromRequest: async () => ({sub:'h'}) },
+    '@/lib/auth': { getUserFromRequest: async () => ({sub:'h',userType:'hirer'}) },
     '@/lib/push-server': { createNotification: notify, sendPushNotification: notify },
     '@/lib/whatsapp': { sendWhatsAppNotification: notify },
     '@/lib/razorpay': { getRazorpayMode: () => options.mode || 'live', isDummyOrderId: () => options.mode === 'dummy',

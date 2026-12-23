@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Forbidden: only the job customer can expand the search" }, { status: 403 });
     }
 
+    if (job.job_type!=="sos")return NextResponse.json({success:false,error:"Only SOS searches can expand"},{status:409});
     // 2. Fetch existing alerted worker IDs
     const { data: existingAlerts } = await supabase
       .from("job_alerts")
@@ -75,7 +76,7 @@ export async function POST(req: NextRequest) {
     const newAlerts = newCandidates.slice(0, 5).map((w: { id: string; distance_km?: number; starting_price?: number }) => ({
       job_id: jobId,
       worker_id: w.id,
-      distance_km: w.distance_km || 4.2,
+      distance_km: w.distance_km ?? 0,
       payout_amount: Math.round(Number(w.starting_price || 350) * 1.3),
       expires_at: newExpiresAt,
       status: "pending",

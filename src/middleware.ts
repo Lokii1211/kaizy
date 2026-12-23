@@ -11,7 +11,7 @@ import { verifyJWT } from './lib/auth';
 
 // Public static / informational paths
 const PUBLIC_INFO_PATHS = [
-  '/welcome',
+  '/welcome', '/recover',
   '/terms',
   '/privacy',
   '/refunds',

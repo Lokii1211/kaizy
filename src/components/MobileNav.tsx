@@ -33,6 +33,7 @@ const workerNav: NavItem[] = [
 
 const hideOnRoutes = [
   "/login",
+  "/recover",
   "/welcome",
   "/register",
   "/onboarding",

@@ -43,6 +43,9 @@ export async function POST(req: NextRequest) {
     if (!hirerId || hirerId !== jwt.sub) {
       return NextResponse.json({ success: false, error: 'Forbidden: only the booking customer can pay' }, { status: 403 });
     }
+    if(!["completed","confirmed"].includes(booking.status) || !["pending","failed","order_created"].includes(booking.payment_status || "pending")){
+      return NextResponse.json({success:false,error:"Only unpaid completed jobs are eligible"},{status:409});
+    }
     if (booking.payment_status === 'captured') {
       return NextResponse.json({ success: false, error: 'Booking already paid' }, { status: 409 });
     }
@@ -52,6 +55,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Booking amount not set' }, { status: 400 });
     }
 
+
+    if(booking.checkout_mode && booking.checkout_mode!==mode)return NextResponse.json({success:false,error:"Payment channel changed"},{status:409});
+    if(booking.payment_status==="order_created" && booking.razorpay_order_id && booking.checkout_mode===mode && mode!=="dummy"){
+      return NextResponse.json({success:true,data:{orderId:booking.razorpay_order_id,amount:Math.round(amountInr*100),
+        keyId:process.env.RAZORPAY_KEY_ID,currency:"INR",mode,testMode:mode!=="live"}});
+    }
     let order;
     try {
       order = await createEscrowOrder({
@@ -68,10 +77,12 @@ export async function POST(req: NextRequest) {
 
     const update = supabaseAdmin
       .from('bookings')
-      .update({ razorpay_order_id: order.orderId, payment_status: 'order_created' })
+      .update({ checkout_mode:mode, razorpay_order_id: order.orderId, payment_status: 'order_created' })
       .eq('id', bookingId)
-      .eq('total_amount', booking.total_amount);
+      .eq('total_amount', booking.total_amount).eq("status",booking.status);
     // Only attach the order if checkout has not changed during the provider call.
+    if(booking.checkout_mode==null)update.is("checkout_mode",null);
+    else update.eq("checkout_mode",mode);
     const guarded = booking.razorpay_order_id == null
       ? update.is('razorpay_order_id', null)
       : update.eq('razorpay_order_id', booking.razorpay_order_id);

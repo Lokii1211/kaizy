@@ -105,7 +105,24 @@ export default function ActiveJobPage() {
   const [complexity, setComplexity] = useState<"simple" | "medium" | "complex">("simple");
   const [quotedAmount, setQuotedAmount] = useState(300);
   const [quoteSent, setQuoteSent] = useState(false);
-  const [quoteApproved] = useState(false);
+  const [quoteApproved,setQuoteApproved] = useState(false);
+  useEffect(()=>{
+    if(!job?.bookingId || status!=="arrived") return;
+    let active=true;
+    const refresh=async()=>{
+      try{
+        const result=await fetch("/api/bookings/status?id="+encodeURIComponent(job.bookingId),{cache:"no-store"}).then(r=>r.json());
+        if(!active || !result.success)return;
+        const row=result.data;
+        setQuoteSent(row.status==="quote_sent" || !!row.quote_approved_at);
+        setQuoteApproved(!!row.quote_approved_at);
+        if(row.quoted_amount>0)setQuotedAmount(row.quoted_amount);
+        if(row.total_amount>0)setJob(prev=>prev?{...prev,amount:Number(row.total_amount)}:prev);
+      }catch{}
+    };
+    refresh(); const timer=setInterval(refresh,4500);
+    return ()=>{active=false;clearInterval(timer);};
+  },[job?.bookingId,status]);
 
   // Guard: workers only
   useEffect(() => {
@@ -143,7 +160,7 @@ export default function ActiveJobPage() {
       let apiData: { job?:{address?:string;trade?:string;problem_type?:string};job_id?:string;id?: string; status?: string; otp?: string; hirer_id?: string; total_amount?: number; worker_id?: string } | null = null;
 
       try {
-        const bookingId = activeJob?.bookingId || activeJob?.jobId;
+        const bookingId = new URLSearchParams(window.location.search).get("bookingId") || activeJob?.bookingId;
         const endpoint = bookingId
           ? `/api/bookings/status?id=${bookingId}`
           : "/api/bookings/status?id=latest";
@@ -152,6 +169,7 @@ export default function ActiveJobPage() {
         const json = await res.json();
         if (json.success && json.data) {
           apiData = json.data;
+          if(["quote_sent","quote_rejected"].includes(json.data.status))setStatus("arrived");
           // Sync status from API if it's a valid job status
           const validStatuses: JobStatus[] = ["accepted", "en_route", "arrived", "in_progress", "completed"];
           if (apiData?.status && validStatuses.includes(apiData.status as JobStatus)) {
@@ -227,6 +245,7 @@ export default function ActiveJobPage() {
       if (next === "completed" && !showComplete) { setShowComplete(true); return; }
 
       // OTP verification: arrived → in_progress requires hirer's OTP
+      if(next==="in_progress" && !quoteApproved){alert("Send a quote and wait for customer approval first.");return;}
       if (next === "in_progress" && job.bookingId) {
         if (!otpInput.trim()) { setOtpError("Enter the OTP from the customer"); return; }
         setOtpVerifying(true);
@@ -708,7 +727,7 @@ export default function ActiveJobPage() {
                 onClick={async () => {
                   if (!diagnosisText.trim()) return;
                   try {
-                    await fetch("/api/bookings/quote", {
+                    const sent=await fetch("/api/bookings/quote", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
@@ -720,8 +739,10 @@ export default function ActiveJobPage() {
                         estimatedDuration: complexity === "simple" ? "30 min" : complexity === "medium" ? "1-2 hours" : "2-3 hours",
                       }),
                     });
+                    const reply=await sent.json();
+                    if(!sent.ok || !reply.success){alert(reply.error || "Could not send quote.");return;}
                   } catch (err) {
-                    console.error("[quote] Error:", err);
+                    alert("Could not confirm the quote. Check your connection.");return;
                   }
                   setQuoteSent(true);
                   setShowDiagnosis(false);

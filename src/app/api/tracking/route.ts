@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
     const supabase = getSupabase();
 
     if(!body.bookingId || user.userType!=="worker") return NextResponse.json({success:false,error:"Assigned worker required"},{status:403});
-    const {data:assigned}=await supabase.from("bookings").select("job_id,status,otp")
+    const {data:assigned}=await supabase.from("bookings").select("job_id,status,otp,quote_approved_at")
       .eq("id",body.bookingId).eq("worker_id",user.sub).maybeSingle();
     if(!assigned || !["accepted","en_route","arrived","in_progress"].includes(assigned.status)) {
       return NextResponse.json({success:false,error:"Active booking required"},{status:403});
@@ -183,6 +183,7 @@ export async function POST(request: NextRequest) {
     // ── VERIFY JOB-START OTP ──
     if (action === 'verify_otp') {
       const { bookingId, otp } = body;
+      if(!assigned.quote_approved_at)return NextResponse.json({success:false,error:"Approve the quote first"},{status:409});
 
       const { data: session } = await supabase
         .from('tracking_sessions')

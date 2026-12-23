@@ -19,23 +19,16 @@ export async function GET(req: NextRequest) {
     const statusFilter = searchParams.get('status');
     const roleOverride = searchParams.get('role'); // 'worker' to see jobs as worker
 
-    // If not authenticated, return empty
-    if (!jwtPayload) {
-      return NextResponse.json({ success: true, data: [] });
-    }
+    if (!jwtPayload) return NextResponse.json({success:false,error:"Sign in required"},{status:401});
 
     const userId = jwtPayload.sub;
-    const isWorker = roleOverride === 'worker' || jwtPayload.userType === 'worker';
+    const isWorker = jwtPayload.userType === 'worker';
 
     let query = supabaseAdmin
       .from('bookings')
       .select(`
-        *,
-        jobs(trade, description, hirer_id),
-        worker_profiles!bookings_worker_id_fkey(
-          id, avg_rating, kaizy_score,
-          users!worker_profiles_user_id_fkey(name, phone)
-        )
+        id,job_id,worker_id,hirer_id,status,created_at,scheduled_for,total_amount,payment_status,checkout_mode,
+        jobs(trade,description,address)
       `)
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -48,7 +41,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (statusFilter === 'active') {
-      query = query.in('status', ['pending', 'accepted', 'in_progress', 'matched', 'en_route']);
+      query = query.in('status', ['pending','scheduled','accepted','in_progress','matched','en_route','arrived','quote_sent','quote_rejected']);
     } else if (statusFilter === 'completed') {
       query = query.eq('status', 'completed');
     } else if (statusFilter === 'cancelled') {
@@ -59,7 +52,7 @@ export async function GET(req: NextRequest) {
 
     if (error) {
       console.error('[bookings list error]', error);
-      return NextResponse.json({ success: true, data: [] });
+      return NextResponse.json({success:false,error:'Could not load bookings'},{status:503});
     }
 
     // Check which completed bookings already have a review
@@ -76,20 +69,14 @@ export async function GET(req: NextRequest) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const enriched = (data || []).map((b: any) => ({
       ...b,
-      // Start OTP is the hirer's secret — strip it from worker views.
-      otp: isWorker ? undefined : b.otp,
-      trade: b.jobs?.trade || b.trade || '',
-      description: b.jobs?.description || b.description || '',
-      worker_name: b.worker_profiles?.users?.name || b.worker_name || 'Worker',
-      worker_phone: b.worker_profiles?.users?.phone || '',
-      worker_rating: b.worker_profiles?.avg_rating || 0,
-      worker_kaizy_score: b.worker_profiles?.kaizy_score || 0,
+      trade:b.jobs?.trade || "",
+      description:b.jobs?.description || "",
       has_review: reviewedSet.has(b.id),
     }));
 
     return NextResponse.json({ success: true, data: enriched });
   } catch (error) {
     console.error('[bookings error]', error);
-    return NextResponse.json({ success: true, data: [] });
+    return NextResponse.json({success:false,error:'Could not load bookings'},{status:503});
   }
 }

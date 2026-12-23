@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
       // and belongs to the caller; otherwise 404/403, never a fake status.
       const { data: job } = await supabaseAdmin
         .from('jobs')
-        .select('id, hirer_id, status')
+        .select('id, hirer_id, status, expires_at')
         .eq('id', jobId)
         .maybeSingle();
       if (!job) {
@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
       if (job.hirer_id !== jwtPayload.sub) {
         return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
       }
-      return NextResponse.json({ success: true, data: { status: job.status || 'searching', job_id: job.id } });
+      return NextResponse.json({ success: true, data: { status: job.status || 'searching',job_id: job.id,expires_at:job.expires_at } });
     }
 
     // Specific booking by booking ID
@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
         .from('bookings')
         .select(`
           id, status, worker_id, hirer_id, job_id, total_amount, otp, payment_status, created_at,
-          worker_diagnosis, worker_quote, parts_cost, scheduled_for
+          worker_diagnosis, worker_quote, parts_cost, scheduled_for,quote_approved_at,checkout_mode
         `)
         .eq('id', id)
         .single();
@@ -79,17 +79,17 @@ export async function GET(req: NextRequest) {
           return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
         }
         const [{data:worker},{data:profile},{data:job}] = await Promise.all([
-          supabaseAdmin.from("users").select("name").eq("id",raw.worker_id).maybeSingle(),
+          supabaseAdmin.from("users").select("name,phone").eq("id",raw.worker_id).maybeSingle(),
           supabaseAdmin.from("worker_profiles").select("upi_id").eq("id",raw.worker_id).maybeSingle(),
           supabaseAdmin.from("jobs").select("trade,address,problem_type,latitude,longitude").eq("id",raw.job_id).maybeSingle()
         ]);
         const enriched = {
           job,
-          quoted_amount:raw.worker_quote,
+          quoted_amount:Number(raw.worker_quote || 0)+Number(raw.parts_cost || 0),
           ...raw,
           otp: isHirer ? raw.otp : undefined,
           worker_upi_id: profile?.upi_id || null,
-          worker_name: worker?.name || null
+          worker_name: worker?.name || null, worker_phone:isHirer && ["accepted","en_route","arrived","in_progress","quote_sent"].includes(raw.status) ? worker?.phone:null
         };
         return NextResponse.json({ success: true, data: enriched });
       }
@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
     // cancellation is either party. Fail closed.
     const { data: partyBooking } = await supabaseAdmin
       .from("bookings")
-      .select("id, job_id, status, worker_id, hirer_id, jobs(hirer_id)")
+      .select("id, job_id, status, worker_id, hirer_id, quote_approved_at,total_amount, jobs(hirer_id)")
       .or(`id.eq.${id},job_id.eq.${id}`)
       .limit(1)
       .maybeSingle();
@@ -184,6 +184,9 @@ export async function POST(req: NextRequest) {
       arrived:["in_progress","cancelled"],in_progress:["completed"]
     };
     if(!transitions[partyBooking.status]?.includes(status)) return NextResponse.json({success:false,error:"Invalid booking transition"},{status:409});
+    if(["in_progress","completed"].includes(status) && (!partyBooking.quote_approved_at || !(Number(partyBooking.total_amount)>0))) {
+      return NextResponse.json({success:false,error:"Customer approval required"},{status:409});
+    }
     if(status==="in_progress"){
       const {data:session}=await supabaseAdmin.from("tracking_sessions").select("status")
         .eq("booking_id",id).eq("worker_id",jwt.sub).maybeSingle();

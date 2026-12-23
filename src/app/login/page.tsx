@@ -370,11 +370,11 @@ function LoginContent() {
         {mode === "login" && (
           <button
             type="button"
-            onClick={() => switchMode("forgot")}
+            onClick={() => router.push("/recover")}
             className="text-[11px] font-bold mt-4 self-center"
             style={{ color: "var(--brand)" }}
           >
-            Forgot password?
+            Forgot password or using an older account?
           </button>
         )}
         {mode === "forgot" && (
