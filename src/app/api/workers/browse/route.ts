@@ -46,15 +46,15 @@ export async function GET(req: NextRequest) {
     const { data: dbWorkers, error } = await query;
 
     if (error || !dbWorkers) {
-      return NextResponse.json({ success: true, data: { workers: [], total: 0, page } });
+      return NextResponse.json({ success: false, error: "Worker search unavailable" }, { status: 503 });
     }
 
     // Process worker records & pricing
     const processed = await Promise.all(
       dbWorkers.map(async (w) => {
         const userObj = Array.isArray(w.users) ? w.users[0] : w.users;
-        const wLat = Number(w.latitude) || lat;
-        const wLng = Number(w.longitude) || lng;
+        const wLat = Number(Number(w.latitude ?? lat).toFixed(2));
+        const wLng = Number(Number(w.longitude ?? lng).toFixed(2));
 
         // Calculate Haversine distance
         const radLat1 = (Math.PI * lat) / 180;
@@ -62,11 +62,11 @@ export async function GET(req: NextRequest) {
         const theta = lng - wLng;
         const radTheta = (Math.PI * theta) / 180;
         let dist = Math.sin(radLat1) * Math.sin(radLat2) + Math.cos(radLat1) * Math.cos(radLat2) * Math.cos(radTheta);
-        dist = Math.min(1, dist);
+        dist = Math.max(-1, Math.min(1, dist));
         dist = Math.acos(dist);
         dist = (dist * 180) / Math.PI;
         dist = dist * 60 * 1.1515 * 1.609344;
-        const distanceKm = Math.round(dist * 10) / 10 || 1.2;
+        const distanceKm = Math.round(dist * 10) / 10;
         const etaMinutes = Math.ceil(distanceKm / 0.5) || 8;
 
         // Get starting price from worker_pricing
@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
         // Availability text
         let availText = "Available now";
         if (!w.is_online) {
-          availText = "Available today from 9:00 AM";
+          availText = "Currently offline";
         }
 
         return {

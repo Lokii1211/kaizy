@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     const radius = Number(searchParams.get('radius') ?? 20);
     const limit = Number(searchParams.get('limit') ?? 20);
     if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180 ||
-        !Number.isInteger(radius) || radius < 1 || !Number.isInteger(limit) || limit < 1) {
+        !Number.isInteger(radius) || radius < 1 || radius > 100 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
       return NextResponse.json({ success: false, error: 'Valid location, radius and limit required' }, { status: 400 });
     }
 
@@ -23,8 +23,9 @@ export async function GET(req: NextRequest) {
 
     // 1. Try get_nearby_workers RPC first
     const { data: rpcWorkers, error: rpcError } = await supabase.rpc('get_nearby_workers', {
-      user_lat: lat,
-      user_lng: lng,
+      // Public discovery uses approximate positions. Dispatch uses the original service address.
+      user_lat: Number(lat.toFixed(2)),
+      user_lng: Number(lng.toFixed(2)),
       trade_filter: trade || null,
       radius_km: radius,
     });
@@ -48,7 +49,6 @@ export async function GET(req: NextRequest) {
             total_jobs: number;
             verification_lvl: number;
             is_online: boolean;
-            upi_id: string | null;
             starting_price: number;
             cheapest_service: string;
             distance_km: number;
@@ -69,12 +69,12 @@ export async function GET(req: NextRequest) {
             rate: Number(w.starting_price) || 199,
             starting_price: Number(w.starting_price) || 199,
             cheapest_service: w.cheapest_service || 'General Service',
-            distance: Number(w.distance_km),
-            distance_km: Number(w.distance_km),
-            eta: Number(w.eta_minutes),
-            eta_minutes: Number(w.eta_minutes),
-            lat: Number(w.latitude),
-            lng: Number(w.longitude),
+            distance: Math.round(Number(w.distance_km)),
+            distance_km: Math.round(Number(w.distance_km)),
+            eta: 5 * Math.ceil(Number(w.eta_minutes) / 5),
+            eta_minutes: 5 * Math.ceil(Number(w.eta_minutes) / 5),
+            lat: Number(Number(w.latitude).toFixed(2)),
+            lng: Number(Number(w.longitude).toFixed(2)),
           })),
           total: nearby.length,
           center: { lat, lng },

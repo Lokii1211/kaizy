@@ -293,3 +293,12 @@ test('tracking read requires participation',async()=>{
   const response=await api.GET({url:'https://example.invalid/api/tracking?bookingId=b',cookies:{user:{sub:'other'}}});
   assert.equal(response.status,403);
 });
+
+test('public discovery limits location precision and query size', async () => {
+  const res = await nearby('lat=11&lng=77',[{id:'fixture',is_online:true,latitude:11.012345,
+    longitude:76.987654,distance_km:1.874,eta_minutes:7,upi_id:'private'}]);
+  const {data:{workers:[w]}} = await res.json();
+  assert.deepEqual([w.lat,w.lng,w.distance,w.distance_km,w.eta,w.eta_minutes],[11.01,76.99,2,2,10,10]);
+  assert.equal(w.upi_id,undefined);
+  for (const param of ['limit=101','radius=101']) assert.equal((await nearby('lat=11&lng=77&'+param)).status,400);
+});

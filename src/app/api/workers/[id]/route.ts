@@ -171,7 +171,7 @@ export async function GET(
     // Calculate distance
     let distance = 0;
     if (hirerLat !== null && hirerLng !== null && worker.latitude && worker.longitude) {
-      distance = calculateDistance(hirerLat, hirerLng, Number(worker.latitude), Number(worker.longitude));
+      distance = calculateDistance(hirerLat, hirerLng, Number(Number(worker.latitude).toFixed(2)), Number(Number(worker.longitude).toFixed(2)));
     }
 
     const primaryTrade = worker.trade_primary || worker.trade || "electrician";
