@@ -33,10 +33,10 @@ export async function GET(req: NextRequest) {
     // Query worker profiles with users join
     let query = supabase
       .from("worker_profiles")
-      .select("*, users(name, profile_photo, city)");
+      .select("*, users!inner(name, profile_photo, city)").eq("users.is_active",true);
 
     if (trade && trade !== "all") {
-      query = query.or(`trade_primary.eq.${trade},trade.eq.${trade}`);
+      query = query.eq("trade_primary",trade);
     }
 
     if (availability === "now") {
@@ -107,9 +107,9 @@ export async function GET(req: NextRequest) {
           verified: Boolean(w.aadhaar_verified || (w.verification_lvl && w.verification_lvl >= 1)),
           top_rated: Number(w.avg_rating || 0) >= 4.8,
           avail_text: availText,
-          avail_days: w.avail_days || ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-          avail_from: w.shift_start || "08:00",
-          avail_to: w.shift_end || "20:00",
+          avail_days: w.availability_days || ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+          avail_from: w.available_from || "08:00",
+          avail_to: w.available_to || "20:00",
         };
       })
     );

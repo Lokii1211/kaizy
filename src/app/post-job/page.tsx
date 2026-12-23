@@ -68,9 +68,9 @@ export default function PostJobPage() {
     setPosting(true);
     setPostError("");
     try {
-      const slot = new Date();
-      slot.setDate(slot.getDate()+dates.indexOf(selectedDate));
-      slot.setHours(parseInt(selectedTime)%12+(selectedTime.endsWith("PM")?12:0),0,0,0);
+      const slot = new Date(Date.now()+19800000);
+      slot.setUTCDate(slot.getUTCDate()+dates.indexOf(selectedDate));
+      slot.setUTCHours(parseInt(selectedTime)%12+(selectedTime.endsWith("PM")?12:0),-330,0,0);
       if(mode==="scheduled" && slot.getTime()<=Date.now()){setPostError("Choose a future time.");return;}
       const res = await fetch("/api/jobs/create", {
         method: "POST",
@@ -106,8 +106,8 @@ export default function PostJobPage() {
     }
   };
 
-  const dates = Array.from({length:7},(_,i)=>i===0?"Today":i===1?"Tomorrow":new Date(Date.now()+i*86400000).toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"}));
-  const times = ["8 AM", "9 AM", "10 AM", "11 AM", "12 PM", "2 PM", "3 PM", "4 PM", "5 PM"];
+  const dates = Array.from({length:7},(_,i)=>i===0?"Today":i===1?"Tomorrow":new Date(Date.now()+i*86400000).toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short",timeZone:"Asia/Kolkata"}));
+  const times = ["8 AM", "9 AM", "10 AM", "11 AM", "12 PM", "2 PM", "3 PM", "4 PM", "5 PM","6 PM","7 PM","8 PM"];
   const durations = ["1 day", "2 days", "3 days", "1 week", "2 weeks", "1 month", "Custom"];
 
   if (isPosted) {

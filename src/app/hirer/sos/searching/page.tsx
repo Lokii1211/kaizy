@@ -38,7 +38,7 @@ function Search(){
       const result=await res.json();
       if(!result.success)throw Error();
       if(!expand){setDone(true);setNotice("Request cancelled.");}
-      else{setExpanded(true);setNotice(result.newlyNotified?"Search expanded.":"No additional workers available.");}
+      else{setExpanded(true);setNotice(result.newlyNotified?"More workers alerted.":"No additional workers available.");}
     }catch{setNotice("Could not confirm the change. Check My bookings.");}finally{setBusy(false);}
   }
   return <div className="p-6 pt-16 space-y-6 text-center" style={{color:"var(--text-1)"}}>
@@ -47,7 +47,7 @@ function Search(){
     <p role="status">{notice}</p>
     {id&&!done&&<>
       {left!==null && left>0 && <p className="text-4xl font-bold">{left}s</p>}
-      {left===0 && !expanded && <button disabled={busy} className="w-full p-4 bg-orange-500 text-black font-bold rounded-xl" onClick={()=>act(true)}>Expand to 15 km</button>}
+      {left===0 && !expanded && <button disabled={busy} className="w-full p-4 bg-orange-500 text-black font-bold rounded-xl" onClick={()=>act(true)}>Check for newly available workers within 15 km</button>}
       <button disabled={busy} className="w-full p-3 border rounded-xl" onClick={()=>act(false)}>Cancel request</button>
     </>}
     <Link href="/my-bookings" className="block underline">My bookings</Link>

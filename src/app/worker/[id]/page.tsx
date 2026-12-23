@@ -101,12 +101,11 @@ export default function WorkerProfilePage() {
 
   // Date options for scheduling
   const dateOptions = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
+    const d=new Date(Date.now()+19800000+i*86400000);
     return {
-      day: i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString("en-IN", { weekday: "short" }),
-      date: d.getDate(),
-      month: d.toLocaleDateString("en-IN", { month: "short" }),
+      day: i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString("en-IN", { weekday: "short", timeZone:"UTC" }),
+      date: d.getUTCDate(),
+      month: d.toLocaleDateString("en-IN", { month: "short", timeZone:"UTC" }),
       full: d.toISOString(),
     };
   });
@@ -137,7 +136,7 @@ export default function WorkerProfilePage() {
       }));
     } catch {}
     const slot=new Date(dateOptions[selectedDate].full);
-    slot.setHours(Number(selectedTime.split(":")[0])%12+(selectedTime.endsWith("PM")?12:0),0,0,0);
+    slot.setUTCHours(Number(selectedTime.split(":")[0])%12+(selectedTime.endsWith("PM")?12:0),-330,0,0);
     if(slot.getTime()<=Date.now()) { alert("Choose a future time."); return; }
     router.push("/booking?"+new URLSearchParams({workerId:worker.id,trade:worker.trade,mode:"scheduled",slot:slot.toISOString()}));
   };
@@ -339,7 +338,7 @@ export default function WorkerProfilePage() {
             </h2>
 
             {/* Date selection */}
-            <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>Select Date</p>
+            <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>Select Date · IST</p>
             <div className="flex gap-2 overflow-x-auto no-scrollbar mb-4">
               {dateOptions.map((d, i) => (
                 <button key={i} onClick={() => setSelectedDate(i)}

@@ -33,6 +33,8 @@ export async function POST(request: NextRequest) {
     if (!jwt?.sub) {
       return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
     }
+    if(name!==undefined && (typeof name!=="string" || !name.trim() || name.trim().length>100))return NextResponse.json({success:false,error:"Enter a valid name"},{status:400});
+    if(address && ((lat!=null || lng!=null) && (lat==null || lng==null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng)) || Math.abs(Number(lat))>90 || Math.abs(Number(lng))>180)))return NextResponse.json({success:false,error:"Invalid location"},{status:400});
     const userId = jwt.sub;
     const supabase = getSupabase();
 
@@ -42,7 +44,7 @@ export async function POST(request: NextRequest) {
     };
     if (body.language && typeof body.language === "string") updateData.language = body.language;
     if (body.notification_prefs && typeof body.notification_prefs === "object") updateData.notification_prefs = body.notification_prefs;
-    if (name !== undefined) updateData.name = name;
+    if (name !== undefined) updateData.name = name.trim();
     if (profile_photo !== undefined) updateData.profile_photo = profile_photo;
     if (onboarding_complete !== undefined) updateData.onboarding_complete = onboarding_complete;
     if (preferred_services !== undefined) updateData.preferred_services = preferred_services;
@@ -65,8 +67,8 @@ export async function POST(request: NextRequest) {
           label: locationLabel,
           address: address,
           landmark: landmark || "",
-          latitude: lat ? Number(lat) : null,
-          longitude: lng ? Number(lng) : null,
+          latitude: lat!=null ? Number(lat) : null,
+          longitude: lng!=null ? Number(lng) : null,
           is_primary: true,
           is_default: true,
         },

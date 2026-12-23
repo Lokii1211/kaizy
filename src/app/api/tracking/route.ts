@@ -38,8 +38,9 @@ export async function POST(request: NextRequest) {
     const supabase = getSupabase();
 
     if(!body.bookingId || user.userType!=="worker") return NextResponse.json({success:false,error:"Assigned worker required"},{status:403});
-    const {data:assigned}=await supabase.from("bookings").select("job_id,status,otp,quote_approved_at")
+    const {data:assigned}=await supabase.from("bookings").select("job_id,status,otp,quote_approved_at,scheduled_for")
       .eq("id",body.bookingId).eq("worker_id",user.sub).maybeSingle();
+    if(assigned?.scheduled_for && Date.parse(assigned.scheduled_for)>Date.now()+(action==="start"?3600000:0) && action!=="update")return NextResponse.json({success:false,error:"Scheduled visit is not due yet"},{status:409});
     if(!assigned || !["accepted","en_route","arrived","in_progress"].includes(assigned.status)) {
       return NextResponse.json({success:false,error:"Active booking required"},{status:403});
     }

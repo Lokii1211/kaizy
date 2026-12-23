@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
     if (scheduledFor) {
       scheduledDate = new Date(scheduledFor);
       const now = Date.now();
-      if (isNaN(scheduledDate.getTime()) || scheduledDate.getTime() < now || scheduledDate.getTime() > now + 7 * 24 * 60 * 60 * 1000) {
+      if (isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= now || scheduledDate.getTime() > now + 7 * 24 * 60 * 60 * 1000) {
         return NextResponse.json({ success: false, error: 'Invalid scheduled time' }, { status: 400 });
       }
     }
@@ -57,6 +57,22 @@ export async function POST(req: NextRequest) {
     const workers=(nearby as Candidate[]).filter(w=>!workerId || w.id===workerId)
       .slice(0,isEmergency?10:5).map(w=>({...w,distance:Number(w.distance_km),eta:w.eta_minutes}));
     if (workerId && !workers.length) return NextResponse.json({success:false,error:"This worker is unavailable here. Choose another worker."},{status:409});
+    if(scheduledDate && workers.length){
+      const {data:hours,error}=await supabaseAdmin.from("worker_profiles")
+        .select("id,availability_days,available_from,available_to,night_available").in("id",workers.map(w=>w.id));
+      if(error || !hours)return NextResponse.json({success:false,error:"Schedule unavailable"},{status:503});
+      const local=new Date(scheduledDate.getTime()+19800000);
+      const day=["sun","mon","tue","wed","thu","fri","sat"][local.getUTCDay()];
+      const hhmm=local.toISOString().slice(11,16);
+      for(let i=workers.length-1;i>=0;i--){
+        const profile=hours.find(h=>h.id===workers[i].id);
+        const from=profile?.available_from?.slice(0,5)||"00:00",to=profile?.available_to?.slice(0,5)||"24:00";
+        const open=from<=to?hhmm>=from && hhmm<to:hhmm>=from || hhmm<to;
+        if(!profile || (profile.availability_days?.length && !profile.availability_days.includes(day))
+           || (!open && !(profile.night_available && (hhmm>="20:00"||hhmm<"06:00"))))workers.splice(i,1);
+      }
+      if(!workers.length)return NextResponse.json({success:false,error:"Outside available hours. Choose another time or worker."},{status:409});
+    }
     if (workerId && scheduledDate) {
       const time = scheduledDate.getTime();
       const {count,error} = await supabaseAdmin.from("bookings").select("id",{count:"exact",head:true})
@@ -84,6 +100,7 @@ export async function POST(req: NextRequest) {
         job_type: isEmergency ? 'emergency' : scheduledDate ? 'scheduled' : 'instant',
         scheduled_for: scheduledDate ? scheduledDate.toISOString() : null,
         estimated_price: pricing.workerCharge,
+        expires_at:new Date(Date.now()+60000).toISOString(),
         status: 'searching',
       })
       .select()
@@ -164,9 +181,9 @@ export async function POST(req: NextRequest) {
       await createNotification(
         w.id,
         'JOB_ALERT',
-        `${isEmergency ? '🆘 EMERGENCY' : '🔔 New Job'} · ₹${pricing.workerCharge}`,
+        scheduledDate?"📅 Scheduled job · "+scheduledDate.toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})+" IST":`${isEmergency ? '🆘 EMERGENCY' : '🔔 New Job'} · ₹${pricing.workerCharge}`,
         `${trade} · ${w.distance}km away · ${problemType || 'General help'}`,
-        { jobId: job.id, alertId: alertIdMap[w.id], trade, distance: w.distance, earnings: pricing.workerCharge }
+        { url:"/dashboard/worker", jobId: job.id, alertId: alertIdMap[w.id], trade, distance: w.distance, earnings: pricing.workerCharge }
       ).catch(() => console.warn("Push delivery unavailable"));
     }
 

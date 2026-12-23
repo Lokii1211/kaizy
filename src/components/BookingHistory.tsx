@@ -41,6 +41,7 @@ export default function BookingHistory({worker=false}:{worker?:boolean}){
         <p className="text-sm">{row.description}</p>
         <p className="text-sm">{new Date(row.scheduled_for||row.created_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST</p>
         {row.total_amount>0 && <p>₹{row.total_amount} · {row.checkout_mode==="test"?"Test · ":""}{row.payment_status || "pending"}</p>}
+        {!closed && !["cancelled","refunded"].includes(row.status) && <Link className="block underline py-2" href={"/chat?bookingId="+encodeURIComponent(row.id)}>{t("Chat","உரையாடல்")}</Link>}
         {!["cancelled","refunded"].includes(row.status)&&<Link className="inline-block underline py-2 font-semibold" href={path+"?bookingId="+encodeURIComponent(row.id)}>{closed?t("Payment details","கட்டண விவரம்"):t("View job","வேலை விவரம்")} →</Link>}
       </article>;
     })}

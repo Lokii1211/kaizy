@@ -6,7 +6,7 @@ import { getUserFromRequest } from '@/lib/auth';
 // ═══════════════════════════════════════
 // POST /api/auth/delete-account
 // DPDP Act 2023 compliance — data deletion
-// Schedules deletion in 30 days, processes payouts first
+// Deactivate and queue a request for manual retention review.
 // ═══════════════════════════════════════
 
 export async function POST(req: NextRequest) {
@@ -28,51 +28,14 @@ export async function POST(req: NextRequest) {
 
     const userId = userPayload.sub;
 
-    // Check for pending payouts
-    const { data: pendingBookings } = await supabaseAdmin
-      .from('bookings')
-      .select('id, total_amount, status')
-      .eq('worker_id', userId)
-      .in('status', ['completed', 'in_progress']);
-
-    const hasPending = (pendingBookings?.length || 0) > 0;
-
-    // Schedule deletion (30 days from now)
-    const deletionDate = new Date(Date.now() + 30 * 86400000);
-
-    await supabaseAdmin.from('deletion_requests').upsert({
-      user_id: userId,
-      reason: reason || 'Not specified',
-      requested_at: new Date().toISOString(),
-      scheduled_deletion_at: deletionDate.toISOString(),
-      status: hasPending ? 'pending_payout' : 'scheduled',
-      pending_bookings: pendingBookings?.length || 0,
-    }, { onConflict: 'user_id' });
-
-    // Mark user as pending deletion
-    await supabaseAdmin.from('users').update({
-      deletion_requested: true,
-      deletion_scheduled_at: deletionDate.toISOString(),
-    }).eq('id', userId);
-
-    // If worker, take offline
-    await supabaseAdmin.from('worker_profiles').update({
-      is_available: false,
-    }).eq('id', userId);
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        userId,
-        status: hasPending ? 'pending_payout' : 'scheduled',
-        scheduledDeletionAt: deletionDate.toISOString(),
-        pendingBookings: pendingBookings?.length || 0,
-        message: hasPending
-          ? 'Deletion scheduled after pending payouts are processed.'
-          : `Account will be deleted on ${deletionDate.toLocaleDateString('en-IN')}.`,
-        contactEmail: 'privacy@kaizy.in',
-      },
-    });
+    if(body.confirm!=="DELETE")return NextResponse.json({success:false,error:"Confirm account closure"},{status:400});
+    const {data,error}=await supabaseAdmin.rpc("kaizy_request_closure",{p_user:userId,p_reason:typeof reason==="string"?reason.slice(0,500):""});
+    if(!error && data==="busy")return NextResponse.json({success:false,error:"Finish open bookings and settle pending payments before requesting deletion."},{status:409});
+    if(error || data!=="pending_review")return NextResponse.json({success:false,error:"Could not request account closure. Please retry."},{status:503});
+    const response=NextResponse.json({success:true,data:{status:data}});
+    response.cookies.delete("kaizy_token");
+    response.cookies.delete("kaizy_role");
+    return response;
   } catch (error) {
     console.error('[delete-account error]', error);
     return NextResponse.json({ success: false, error: 'Failed to process' }, { status: 500 });

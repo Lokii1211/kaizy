@@ -48,14 +48,16 @@ export default function DeleteAccountPage() {
   const handleSubmit = async () => {
     setLoading(true);
     try {
-      await fetch("/api/auth/delete-account", {
+      const response=await fetch("/api/auth/delete-account", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ confirm:"DELETE", reason }),
       });
-    } catch {}
-    setLoading(false);
-    setStep("submitted");
+      const result=await response.json();
+      if(!response.ok || !result.success){alert(result.error||"Request failed");return;}
+      setStep("submitted");
+    } catch {alert("Request failed. Please try again.");}
+    finally {setLoading(false);}
   };
 
   return (
@@ -118,7 +120,7 @@ export default function DeleteAccountPage() {
               30-Day Grace Period
             </p>
             <p className="text-[12px] font-medium" style={{ color: "var(--text-2)" }}>
-              After you submit a deletion request, your account will be deactivated immediately but your data will be retained for <strong>30 days</strong>. During this period, you can log back in to cancel the deletion. After 30 days, all personal data will be permanently and irreversibly deleted.
+              Once your request is accepted, access stops immediately. Data removal is reviewed separately.
             </p>
           </div>
 
@@ -186,8 +188,7 @@ export default function DeleteAccountPage() {
               This action is irreversible
             </h2>
             <p className="text-[13px] mb-6" style={{ color: "var(--text-2)" }}>
-              All your data will be permanently deleted within 30 days.
-              Your KaizyScore, reviews, and earnings history cannot be recovered.
+              Finish any open bookings and settle outstanding payments first.
             </p>
 
             <div className="rounded-[14px] p-4 mb-4" style={{ background: "rgba(255,59,59,0.08)", border: "1px solid rgba(255,59,59,0.2)" }}>
@@ -204,7 +205,7 @@ export default function DeleteAccountPage() {
                 className="mt-0.5 w-5 h-5 rounded accent-[#FF3B3B] flex-shrink-0"
               />
               <span className="text-[12px] font-medium" style={{ color: "var(--text-2)" }}>
-                I understand that my account and all personal data will be permanently deleted after 30 days. This action cannot be undone.
+                I understand that submitting this request will deactivate my account.
               </span>
             </label>
 
@@ -218,7 +219,7 @@ export default function DeleteAccountPage() {
                 cursor: confirmed ? "pointer" : "not-allowed",
               }}
             >
-              {loading ? "Processing..." : "Permanently Delete My Account"}
+              {loading ? "Processing..." : "Request account deletion"}
             </button>
 
             <button
@@ -240,13 +241,8 @@ export default function DeleteAccountPage() {
               Deletion Request Submitted
             </h2>
             <p className="text-[13px] mb-2" style={{ color: "var(--text-2)" }}>
-              Your request has been received. Your data will be deleted within <strong>30 days</strong>.
+              Your account is inactive. Your request is queued for review.
             </p>
-            <p className="text-[12px] mb-6" style={{ color: "var(--text-3)" }}>
-              You will receive a confirmation email when deletion is complete.
-              Contact <span style={{ color: "var(--brand)" }}>privacy@kaizy.in</span> for questions.
-            </p>
-
             <Link
               href="/"
               className="block w-full rounded-[16px] py-4 text-[14px] font-bold text-center text-white"

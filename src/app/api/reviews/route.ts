@@ -19,10 +19,10 @@ export async function POST(request:NextRequest){
   if(!rateLimits.api(getClientIP(request.headers)).allowed)return fail("Try again later",429);
   const body=await request.json().catch(()=>null);
   if(!body?.booking_id || !Number.isInteger(body.rating) || body.rating<1 || body.rating>5)return fail("Booking and rating required",400);
-  const {data:booking,error:lookup}=await db.from("bookings").select("id,worker_id,status,checkout_mode")
+  const {data:booking,error:lookup}=await db.from("bookings").select("id,worker_id,status,checkout_mode,payment_status")
     .eq("id",body.booking_id).eq("hirer_id",user.sub).maybeSingle();
   if(lookup)return fail("Could not verify booking",503);
-  if(!booking?.worker_id || !["completed","confirmed","paid"].includes(booking.status))return fail("Completed booking required",409);
+  if(!booking?.worker_id || !["captured","released"].includes(booking.payment_status) || !["completed","confirmed","paid"].includes(booking.status))return fail("Completed booking required",409);
   const tags=(v:unknown)=>Array.isArray(v)?v.filter(s=>typeof s==="string" && s.length<=60).slice(0,10):[];
   const visible=!["test","dummy"].includes(booking.checkout_mode);
   const {error}=await db.from("reviews").insert({booking_id:booking.id,reviewer_id:user.sub,worker_id:booking.worker_id,

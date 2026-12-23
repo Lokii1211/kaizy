@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
-import { supabase } from "@/lib/supabase";
+
 import { ChatSkeleton } from "@/components/Skeletons";
 import UserAvatar from "@/components/UserAvatar";
 
@@ -36,44 +36,25 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentUserId = user?.id || "";
-  const [workerName, setWorkerName] = useState("Worker");
-  const [workerInitials, setWorkerInitials] = useState("W");
-  const [workerPhone, setWorkerPhone] = useState("");
-  const [bookingId, setBookingId] = useState<string | null>(null);
-
-  // Load worker info from sessionStorage
-  useEffect(() => {
-    try {
-      const stored = sessionStorage.getItem("kaizy_booked_worker");
-      if (stored) {
-        const w = JSON.parse(stored);
-        if (w.name) {
-          setWorkerName(w.name);
-          setWorkerInitials(w.name.split(" ").map((s: string) => s[0]).join("").toUpperCase().slice(0, 2));
-        }
-        if (w.phone) setWorkerPhone(w.phone);
-      }
-    } catch {}
-
-    // Load booking ID (set by BookingStore v8.0) so chat + realtime can scope to this booking
-    try {
-      const activeJob = sessionStorage.getItem("kaizy_active_job");
-      if (activeJob) {
-        const job = JSON.parse(activeJob);
-        if (job.bookingId) setBookingId(job.bookingId);
-      }
-    } catch {}
-  }, []);
+  const workerName = user?.user_type==="worker" ? "Customer" : "Worker";
+  const [bookingId,setBookingId]=useState("");
+  const [notice,setNotice]=useState("");
+  useEffect(()=>{
+    const id=new URLSearchParams(window.location.search).get("bookingId");
+    if(id){setBookingId(id);return;}
+    setLoading(false);
+    setNotice("Choose a booking from your job history to open chat.");
+  },[]);
 
   // Fetch messages via API
   const fetchMessages = async () => {
     try {
-      const url = bookingId ? `/api/chat?limit=100&booking_id=${bookingId}` : "/api/chat?limit=100";
+      const url="/api/chat?limit=100&booking_id="+encodeURIComponent(bookingId);
       const res = await fetch(url);
       const json = await res.json();
-      if (json.success && json.data) setMessages(json.data);
+      if (!json.success) throw Error(); setMessages(json.data); setNotice(old=>old==="Messages unavailable"?"":old);
     } catch (e) {
-      console.error("[chat]", e);
+      setNotice("Messages unavailable");
     } finally {
       setLoading(false);
     }
@@ -82,32 +63,8 @@ export default function ChatPage() {
   useEffect(() => {
     if (!bookingId) return;
     fetchMessages();
-    const id = setInterval(fetchMessages, 15000);
+    const id = setInterval(fetchMessages, 3000);
     return () => clearInterval(id);
-  }, [bookingId]);
-
-  // Realtime: subscribe to new messages for this booking — primary fast-path.
-  // Appends the new row directly instead of refetching the whole list.
-  useEffect(() => {
-    if (!bookingId) return;
-    if (!supabase) return;
-
-    const channel = supabase
-      .channel(`messages-${bookingId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages', filter: `booking_id=eq.${bookingId}` },
-        (payload) => {
-          const row = payload.new as Message;
-          if (!row) return;
-          setMessages(prev => prev.some(m => m.id === row.id) ? prev : [...prev, row]);
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
   }, [bookingId]);
 
   // Auto-scroll
@@ -118,18 +75,19 @@ export default function ChatPage() {
   // Send message
   const sendMessage = async (text?: string) => {
     const content = text || input.trim();
-    if (!content) return;
+    if (!content || !bookingId) return;
 
     try {
-      await fetch("/api/chat", {
+      const response=await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content, senderType: "user", bookingId }),
       });
-      setInput("");
+      if(!response.ok || !(await response.json()).success) throw Error();
+      setNotice(""); setInput("");
       fetchMessages();
     } catch (e) {
-      console.error("[send]", e);
+      setNotice("Message not sent. Try again.");
     }
   };
 
@@ -141,7 +99,7 @@ export default function ChatPage() {
     <div className="flex flex-col min-h-screen" style={{ background: "var(--bg-app)" }}>
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-3 glass" style={{ borderBottom: "1px solid var(--border-1)" }}>
-        <Link href="/" aria-label="Go back" className="w-8 h-8 rounded-full flex items-center justify-center active:scale-90"
+        <Link href={user?.user_type==="worker"?"/worker/my-jobs":"/my-bookings"} aria-label="Go back" className="w-8 h-8 rounded-full flex items-center justify-center active:scale-90"
               style={{ background: "var(--bg-elevated)" }}>
           <span className="text-[13px]">←</span>
         </Link>
@@ -150,18 +108,14 @@ export default function ChatPage() {
           <p className="text-[14px] font-bold" style={{ color: "var(--text-1)" }}>{workerName}</p>
           <div className="flex items-center gap-1">
             <div className="w-1.5 h-1.5 rounded-full online-dot" style={{ background: "var(--success)" }} />
-            <p className="text-[10px]" style={{ color: "var(--success)" }}>Online · Real-time</p>
+            <p className="text-[10px]" style={{ color: "var(--success)" }}>Booking chat</p>
           </div>
         </div>
-        {workerPhone && (
-          <a href={`tel:${workerPhone}`} className="text-[11px] font-bold px-3 py-1.5 rounded-lg active:scale-95"
-                style={{ background: "var(--success)", color: "#fff" }}>📞 Call</a>
-        )}
       </div>
 
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5" style={{ paddingBottom: 140 }}>
-        {loading && <ChatSkeleton />}
+        {notice && <p role="alert">{notice}</p>}{loading && <ChatSkeleton />}
 
         {!loading && messages.length === 0 && (
           <div className="text-center py-12">

@@ -17,6 +17,7 @@ type JobStatus = "accepted" | "en_route" | "arrived" | "in_progress" | "complete
 
 interface JobData {
   id: string;
+  destination?:string;
   bookingId: string;
   trade: string;
   tradeIcon: string;
@@ -47,17 +48,15 @@ const tradeIcons: Record<string, string> = {
   mechanic: "🚗", cleaner: "🧹", ac: "❄️", appliance: "🔌",
 };
 
-const quickMessages = [
-  "I'm on my way", "I've arrived", "5 more minutes",
-  "Which floor?", "Need a spare part", "Can you open the gate?",
-];
-
 export default function ActiveJobPage() {
   const router = useRouter();
   const { user } = useAuth();
   const [status, setStatus] = useState<JobStatus>("accepted");
   const [elapsed, setElapsed] = useState(0);
-  const [showChat, setShowChat] = useState(false);
+  const [scheduled,setScheduled]=useState("");
+  const [clock,setClock]=useState(Date.now);
+  useEffect(()=>{if(!scheduled)return;const timer=setInterval(()=>setClock(Date.now()),15000);return ()=>clearInterval(timer);},[scheduled]);
+  const waiting=!!scheduled && clock<Date.parse(scheduled)-3600000;
   const [showComplete, setShowComplete] = useState(false);
   const [photos, setPhotos] = useState<string[]>([]);
 
@@ -157,7 +156,7 @@ export default function ActiveJobPage() {
       } catch {}
 
       // 2. Fetch booking status from API
-      let apiData: { job?:{address?:string;trade?:string;problem_type?:string};job_id?:string;id?: string; status?: string; otp?: string; hirer_id?: string; total_amount?: number; worker_id?: string } | null = null;
+      let apiData: { job?:{latitude?:number;longitude?:number;address?:string;trade?:string;problem_type?:string};job_id?:string;id?: string; status?: string; otp?: string; hirer_id?: string; total_amount?: number; worker_id?: string } | null = null;
 
       try {
         const bookingId = new URLSearchParams(window.location.search).get("bookingId") || activeJob?.bookingId;
@@ -168,7 +167,7 @@ export default function ActiveJobPage() {
         const res = await fetch(endpoint);
         const json = await res.json();
         if (json.success && json.data) {
-          apiData = json.data;
+          apiData = json.data;setScheduled(json.data.scheduled_for || "");
           if(["quote_sent","quote_rejected"].includes(json.data.status))setStatus("arrived");
           // Sync status from API if it's a valid job status
           const validStatuses: JobStatus[] = ["accepted", "en_route", "arrived", "in_progress", "completed"];
@@ -196,6 +195,7 @@ export default function ActiveJobPage() {
       setJob({
         id: jobId,
         bookingId: apiData.id,
+        destination:apiData.job?.latitude!=null && apiData.job.longitude!=null ? [apiData.job.latitude,apiData.job.longitude].join(",") : undefined,
         trade,
         tradeIcon: tradeIcons[trade.toLowerCase()] || "🔧",
         problem: apiData.job?.problem_type || activeJob?.problem || "Service requested",
@@ -409,40 +409,9 @@ export default function ActiveJobPage() {
             Job Complete!
           </h1>
           <p className="text-[12px] font-medium mb-6" style={{ color: "var(--text-3)" }}>
-            Payment will be released after customer confirms
+            Check the invoice for the current payment status.
           </p>
-
-          {/* Earnings breakdown */}
-          <div className="rounded-[20px] p-5 mb-6 text-left" style={{ background: "var(--bg-card)" }}>
-            <p className="text-[9px] font-bold uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-              Earnings Breakdown
-            </p>
-            <div className="space-y-2">
-              <div className="flex justify-between">
-                <span className="text-[12px] font-medium" style={{ color: "var(--text-2)" }}>Job earning</span>
-                <span className="text-[12px] font-bold" style={{ color: "var(--success)", fontFamily: "'JetBrains Mono', monospace" }}>
-                  +₹{job.amount}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[12px] font-medium" style={{ color: "var(--text-2)" }}>Platform commission</span>
-                <span className="text-[12px] font-bold" style={{ color: "var(--danger)", fontFamily: "'JetBrains Mono', monospace" }}>
-                  -₹{job.commission}
-                </span>
-              </div>
-              <div className="h-px" style={{ background: "var(--border-1)" }} />
-              <div className="flex justify-between">
-                <span className="text-[13px] font-bold" style={{ color: "var(--text-1)" }}>You receive</span>
-                <span className="text-[16px] font-black" style={{ color: "var(--success)", fontFamily: "'JetBrains Mono', monospace" }}>
-                  ₹{job.netEarning}
-                </span>
-              </div>
-            </div>
-            <p className="text-[9px] font-medium mt-2" style={{ color: "var(--text-3)" }}>
-              Payment via UPI within 15 minutes of confirmation
-            </p>
-          </div>
-
+          <Link className="block mb-5 p-4 bg-orange-500 rounded-xl font-bold text-black" href={"/kaizypay?bookingId="+job.bookingId}>View payment and review customer</Link>
           <div className="flex gap-2">
             <Link href="/dashboard/worker"
                   className="flex-1 rounded-[16px] py-3.5 text-center text-[12px] font-bold text-white active:scale-95 transition-transform"
@@ -474,7 +443,7 @@ export default function ActiveJobPage() {
             </p>
           </div>
           <div className="flex gap-2">
-            <button onClick={() => setShowChat(!showChat)}
+            <button onClick={() => router.push("/chat?bookingId="+job.bookingId)}
                     aria-label="Open chat"
                     className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
                     style={{ background: "var(--bg-surface)" }}>
@@ -597,7 +566,7 @@ export default function ActiveJobPage() {
                 <span className="text-[12px]">📞</span>
               </a>
             )}
-            <button onClick={() => setShowChat(true)}
+            <button onClick={() => router.push("/chat?bookingId="+job.bookingId)}
                     aria-label="Open chat"
                     className="w-8 h-8 rounded-lg flex items-center justify-center active:scale-90 transition-transform"
                     style={{ background: "var(--brand-tint)" }}>
@@ -617,7 +586,7 @@ export default function ActiveJobPage() {
               <p className="text-[9px] font-bold mt-1" style={{ color: "var(--brand)" }}>{job.distance} away</p>
             )}
           </div>
-          <a href={`https://maps.google.com/maps?daddr=${encodeURIComponent(job.address)}&travelmode=driving`}
+          <a href={`https://maps.google.com/maps?daddr=${encodeURIComponent(job.destination||job.address)}&travelmode=driving`}
              target="_blank" rel="noopener noreferrer"
              className="px-3 py-1.5 rounded-lg text-[10px] font-bold active:scale-95 transition-transform flex items-center gap-1"
              style={{ background: "var(--brand)", color: "white" }}>
@@ -626,24 +595,7 @@ export default function ActiveJobPage() {
         </div>
       </div>
 
-      {/* Quick messages (if chat toggle) */}
-      {showChat && (
-        <div className="mx-5 mb-4 anim-up">
-          <p className="text-[9px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>
-            Quick Message
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {quickMessages.map(msg => (
-              <button key={msg}
-                      className="px-3 py-2 rounded-full text-[10px] font-bold active:scale-95 transition-all"
-                      style={{ background: "var(--bg-card)", color: "var(--text-2)" }}>
-                {msg}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
+      {scheduled && <div className="mx-5 mb-4 rounded-xl border p-4" role="status">Scheduled for {new Date(scheduled).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST. {waiting && "Departure opens one hour before the appointment."}</div>}
       {/* Safety Check-In */}
       <SafetyCheckIn
         bookingId={job.bookingId}
@@ -801,31 +753,7 @@ export default function ActiveJobPage() {
         </div>
       )}
 
-      {/* Earnings preview */}
-      {job.amount > 0 && (
-        <div className="mx-5 mb-4 rounded-[16px] p-4" style={{ background: "var(--brand-tint)" }}>
-          <div className="flex justify-between items-center">
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-widest" style={{ color: "var(--brand)" }}>
-                You'll Earn
-              </p>
-              <p className="text-[24px] font-black mt-0.5"
-                 style={{ color: "var(--brand)", fontFamily: "'JetBrains Mono', monospace" }}>
-                ₹{job.netEarning}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>
-                Job: ₹{job.amount}
-              </p>
-              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>
-                Commission: -₹{job.commission}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
+      {job.amount>0 && <p className="mx-5 mb-4">Job amount ₹{job.amount}</p>}
       {/* Job completion confirmation modal */}
       {showComplete && (
         <div className="fixed inset-0 z-50 flex items-end justify-center" style={{ background: "rgba(0,0,0,0.6)" }}>
@@ -837,7 +765,7 @@ export default function ActiveJobPage() {
                 Mark Job as Complete?
               </h2>
               <p className="text-[11px] font-medium mt-1" style={{ color: "var(--text-3)" }}>
-                {job.hirerName} will be notified and payment will be released
+                The customer can pay the agreed price after completion.
               </p>
             </div>
 
@@ -877,7 +805,7 @@ export default function ActiveJobPage() {
       <div className="fixed bottom-0 left-0 right-0 p-5 z-40"
            style={{ background: "var(--bg-app)" }}>
         <button onClick={advanceStatus}
-                disabled={statusUpdating || otpVerifying || (status === "arrived" && !otpInput.trim())}
+                disabled={waiting || statusUpdating || otpVerifying || (status === "arrived" && !otpInput.trim())}
                 className="w-full rounded-[16px] py-4 text-[14px] font-black active:scale-[0.97] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                 style={{
                   background: statusFlow[currentStep]?.color === "var(--success)" ? "var(--success)" : "var(--gradient-cta)",

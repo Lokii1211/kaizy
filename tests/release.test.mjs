@@ -76,3 +76,137 @@ for(const amount of [350,300])test("quote decision verifies agreed total "+amoun
   assert.equal(res.status,amount===350?200:409);
   if(amount===350){assert.equal(change.status,"arrived");assert.equal(change.total_amount,350);}else assert.equal(change,undefined);
 });
+
+// Two independent cookie jars, real signup, hashing, JWT and route handlers.
+// Table writes, matching/acceptance RPCs, provider capture and push stay in this process.
+// Database behaviour is covered independently by tests/sql/booking-rollback.sql.
+test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, review, SOS and closure",async()=>{
+  const tables={}, notices=[];
+  const table=n=>tables[n]??=[];
+  function add(n,row){
+    const record={id:crypto.randomUUID(),...row};
+    table(n).push(record);
+    return record;
+  }
+  const db={
+    from(n){
+      let rows=table(n),patch,one=false;
+      const enrich=r=>({...r,users:table("users").find(u=>u.id===r.id),jobs:table("jobs").find(j=>j.id===r.job_id)});
+      const filter=f=>{rows=rows.filter(f);return q;};
+      const q={
+        select(){return q;},order(k,{ascending=true}={}){rows=[...rows];if(!ascending)rows.reverse();return q;},
+        limit(x){rows=rows.slice(0,x);return q;},single(){one=true;return q;},maybeSingle(){return q.single();},
+        eq(k,v){return filter(r=>k==="users.is_active"?enrich(r).users.is_active===v:k==="jobs.status"?enrich(r).jobs.status===v:r[k]===v);},
+        neq(k,v){return filter(r=>r[k]!==v);},is(k,v){return filter(r=>(r[k]??null)===v);},
+        or(expr){return filter(r=>expr.split(",").some(c=>{const [k,,v]=c.split(".");return r[k]===v;}));},
+        in(k,vs){return filter(r=>vs.includes(r[k]));},gt(k,v){return filter(r=>r[k]>v);},
+        gte(k,v){return filter(r=>r[k]>=v);},lte(k,v){return filter(r=>r[k]<=v);},
+        insert(x){rows=[x].flat().map(r=>add(n,r));return q;},upsert(x){return q.insert(x);},
+        update(x){patch=x;return q;},
+        then(ok){if(patch)rows.forEach(r=>Object.assign(r,patch));const result=rows.map(enrich);ok({data:one?result[0]??null:result,count:result.length});}
+      };
+      return q;
+    },
+    async rpc(name,p){
+      if(name==="get_nearby_workers")return {data:table("worker_profiles").filter(w=>w.is_online&&w.trade_primary===p.trade_filter).map(w=>({...w,distance_km:1,eta_minutes:5}))};
+      if(name==="kaizy_request_closure"){
+        const u=table("users").find(r=>r.id===p.p_user);
+        u.is_active=false;return {data:"pending_review"};
+      }
+      assert.equal(name,"accept_job_atomic");
+      const alert=table("job_alerts").find(r=>r.id===p.p_alert_id&&r.worker_id===p.p_worker_id);
+      const job=table("jobs").find(r=>r.id===alert.job_id);
+      job.status="booked";alert.status="accepted";
+      const b=add("bookings",{job_id:job.id,worker_id:alert.worker_id,hirer_id:job.hirer_id,status:"accepted",otp:"5432",scheduled_for:job.scheduled_for,payment_status:"pending",checkout_mode:null});
+      return {data:{success:true,booking_id:b.id,job_id:job.id}};
+    }
+  };
+  function client(){
+    const {modules,cookies}=fixtures(db);
+    modules["@/lib/auth"]=load("lib/auth",{jose,"./supabase":modules["@/lib/supabase"]});
+    modules["@/lib/otp"]={normalizePhone:v=>v};
+    modules["@/lib/api-errors"].dbUnavailableIfUnconfigured=()=>null;
+    modules["@/lib/razorpay"]={getRazorpayMode:()=>"test",isDummyOrderId:()=>false,
+      createEscrowOrder:async({amount})=>({orderId:"order_fixture",amountPaise:amount*100,currency:"INR",mode:"test",testMode:true}),
+      verifyPaymentSignature:()=>true,hasCapturedPayment:async(id,order,amount)=>id==="pay_fixture"&&order==="order_fixture"&&amount===350};
+    modules["@/lib/rateLimit"].rateLimits.jobCreate=()=>({allowed:true});
+    modules["@/lib/supabase"].calculateJobPricing=async()=>({workerCharge:350});
+    modules["@/lib/supabase"].calculateDistance=()=>1;
+    modules["@/lib/push-server"].createNotification=async(...args)=>{notices.push(args);};
+    return async(path,body,expected=200,method=body?"POST":"GET",params={})=>{
+      const route=load("app/api/"+path.split("?")[0]+"/route",modules);
+      const response=await route[method]({...req(body),url:"https://fixture.invalid/"+path,cookies:{get:key=>({value:cookies.get(key)})}},{params:Promise.resolve(params)});
+      const result=await response.json();
+      assert.equal(response.status,expected,path+" "+(result.error||""));
+      if(expected===200)assert.equal(result.success,true,path);
+      return result;
+    };
+  }
+  const customer=client(),worker=client();
+  for(const [actor,userType,phone] of [[worker,"worker","9000000001"],[customer,"hirer","9000000002"]]){
+    const details={name:"QA "+userType,userType,phone,email:userType+"@example.invalid",password:crypto.randomBytes(16).toString("hex")+"A1!",skills:["plumber"]};
+    await actor("auth/signup",details);
+    assert.equal((await actor("auth/login",details)).userType,userType);
+  }
+  const workerId=table("worker_profiles")[0].id;
+  const point={lat:11.01,lng:76.95,address:"Fixture only",trade:"plumber"};
+  await customer("auth/profile",{...point,name:"QA customer"});
+  assert.equal(table("saved_locations")[0].latitude,point.lat);
+  await worker("auth/profile",{name:"QA plumber",available_from:"08:00",available_to:"20:00"});
+  await worker("workers/toggle",{isOnline:true,latitude:11.02,longitude:76.96});
+  const profile=await customer("workers/[id]",undefined,200,"GET",{id:workerId});
+  assert.equal(profile.data.name,"QA plumber");
+  const day=new Date(Date.now()+86400000+19800000).toISOString().slice(0,10);
+  const scheduledFor=new Date(day+"T18:00:00+05:30").toISOString();
+  await customer("jobs/create",{...point,workerId,scheduledFor});
+  const alert=(await worker("workers/alerts")).data;
+  assert.equal(alert.scheduledFor,scheduledFor);
+  const {bookingId}=(await worker("jobs/accept",{alertId:alert.id})).data;
+  const start={action:"start",bookingId,workerLat:11.02,workerLng:76.96};
+  await worker("tracking",start,409);
+  const change=(status,code=200)=>worker("bookings/status",{booking_id:bookingId,status},code);
+  await change("en_route",409);
+  await customer("chat",{bookingId,content:"6 PM?"});
+  await worker("chat",{bookingId,content:"Confirmed"});
+  for(const actor of [customer,worker])assert.deepEqual((await actor("chat?booking_id="+bookingId)).data.map(r=>r.content),["6 PM?","Confirmed"]);
+  await customer("chat",{bookingId:crypto.randomUUID(),content:"Wrong room"},403);
+  const b=table("bookings")[0];
+  b.scheduled_for=new Date(Date.now()+1800000).toISOString();
+  await worker("tracking",start);
+  assert.equal(table("tracking_sessions")[0].dest_lat,point.lat);
+  await change("en_route");
+  await change("arrived",409);
+  b.scheduled_for=new Date(Date.now()-1000).toISOString();
+  await change("arrived");
+  await worker("bookings/quote",{bookingId,diagnosis:"Fixture",suggestedAmount:350,complexityLevel:"simple"});
+  await customer("bookings/quote",{bookingId,action:"approve",amount:350},200,"PATCH");
+  await worker("tracking",{action:"verify_otp",bookingId,otp:b.otp});
+  await change("in_progress");await change("completed");
+  await customer("reviews",{booking_id:bookingId,rating:5},409);
+  const order=(await customer("payments/create-order",{bookingId})).data;
+  assert.equal(order.amount,35000);
+  assert.equal(order.mode,"test");
+  const payment={bookingId,orderId:order.orderId,paymentId:"pay_fixture",signature:"mock"};
+  await customer("payments/verify",payment);
+  await customer("payments/verify",payment);
+  assert.equal(table("earnings").length,0);
+  assert.equal(b.payment_status,"captured");
+  await worker("reviews/hirer",{bookingId,rating:3,comment:"Test customer"});
+  assert.equal(table("hirer_reviews")[0].hirer_id,b.hirer_id);
+  await customer("reviews",{booking_id:bookingId,rating:5,comment:"QA only"});
+  assert.equal(table("reviews")[0].rating,5);
+  assert.equal((await customer("reviews?workerId="+workerId)).data.length,0);
+  const sos=await customer("dispatch/sos",{...point,problemType:"pipe_burst"});
+  assert.equal(sos.workersNotified,1);
+  assert.equal(notices.at(-1)[0],workerId);
+  assert.equal(notices.at(-1)[4].url,"/dashboard/worker");
+  const urgent=(await worker("workers/alerts")).data;
+  assert.equal(urgent.isEmergency,true);
+  const accepted=await worker("jobs/accept",{alertId:urgent.id});
+  await worker("bookings/status",{booking_id:accepted.data.bookingId,status:"cancelled"});
+  for(const actor of [worker,customer]){
+    await actor("auth/delete-account",{},400);
+    await actor("auth/delete-account",{confirm:"DELETE"});
+    await actor("auth/profile",{name:"Closed"},401);
+  }
+});

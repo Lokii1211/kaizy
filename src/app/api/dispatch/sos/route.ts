@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
-import { sendPushNotification } from "@/lib/push-server";
-import { sendWhatsAppNotification } from "@/lib/whatsapp";
+import { createNotification } from "@/lib/push-server";
+
 import { dbUnavailableIfUnconfigured, serviceUnavailable } from "@/lib/api-errors";
 
 const SOS_FALLBACK =
@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
 
     // 2. Map problemType to trade
     const trade = body.trade || tradeMap[problemType] || "electrician";
+    if(typeof trade!=="string" || !/^[a-z0-9_ -]{1,60}$/i.test(trade) || typeof problemType!=="string") return NextResponse.json({success:false,error:"Choose a service"},{status:400});
 
     // 3. Get emergency pricing
     const { data: pricingData } = await supabase
@@ -139,11 +140,11 @@ export async function POST(req: NextRequest) {
     else if (nearestDist >= 3) visitCharge = 79;
 
     // 8. INSERT job_alerts for all workers in parallel
-    const alertRows = targetWorkers.slice(0, 8).map((w: { id: string; distance_km?: number; starting_price?: number }) => ({
+    const alertRows = targetWorkers.map((w: { id: string; distance_km?: number; starting_price?: number }) => ({
       job_id: job.id,
       worker_id: w.id,
       distance_km: w.distance_km ?? nearestDist,
-      payout_amount: Math.round(Number(w.starting_price || estimatedPrice) * 1.25),
+      payout_amount: w.starting_price ? Math.round(Number(w.starting_price)*1.25) : estimatedPrice,
       expires_at: expiresAt,
       status: "pending",
       created_at: new Date().toISOString(),
@@ -156,44 +157,13 @@ export async function POST(req: NextRequest) {
       return serviceUnavailable(SOS_FALLBACK);
     }
 
-    // 9. Send FCM Push to all workers (Promise.allSettled)
-    const fcmPromises = alertRows.map((a: { worker_id: string; payout_amount: number }) =>
-      sendPushNotification(
-        a.worker_id,
-        "🚨 EMERGENCY JOB ALERT!",
-        `New ${trade.toUpperCase()} request near you. Estimated Payout: ₹${a.payout_amount}. Tap to respond in 45s.`,
-        `/active-job`
-      )
-    );
-    Promise.allSettled(fcmPromises).catch(() => {});
-
-    // 10. Send WhatsApp to first 5 workers (async, non-blocking)
-    (async () => {
-      try {
-        const top5WorkerIds = alertRows.slice(0, 5).map((a: { worker_id: string }) => a.worker_id);
-        const { data: users } = await supabase
-          .from("users")
-          .select("phone")
-          .in("id", top5WorkerIds);
-
-        if (users) {
-          users.forEach((u) => {
-            if (u.phone) {
-              sendWhatsAppNotification({
-                to: u.phone,
-                template: "emergency_alert",
-                params: {
-                  category: problemType.replace(/_/g, " "),
-                  location: address.slice(0, 30),
-                  hirerName: "Customer",
-                  amount: String(estimatedPrice),
-                },
-              }).catch(() => {});
-            }
-          });
-        }
-      } catch {}
-    })();
+    // Deliver in parallel before the serverless request ends. The alert row remains
+    // actionable even when a worker has not opted into browser push.
+    await Promise.allSettled(alertRows.map(a=>createNotification(
+      a.worker_id,"JOB_ALERT","🚨 SOS · "+trade.replaceAll("_"," "),
+      "Nearby urgent job. Open Kaizy to respond before the request expires.",
+      {jobId:job.id,url:"/dashboard/worker",emergency:true}
+    )));
 
     // 11. Return response
     return NextResponse.json({

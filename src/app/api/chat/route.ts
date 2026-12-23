@@ -39,16 +39,16 @@ export async function GET(req: NextRequest) {
 
     const { data, error } = await supabaseAdmin
       .from('messages')
-      .select('id, booking_id, sender_id, sender_type, content, created_at, is_read')
+      .select('id, booking_id, sender_id, message_type, content, created_at, is_read')
       .eq('booking_id', bookingId)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(limit);
 
-    if (error) console.error('[chat fetch]', error);
+    if(error) throw error;
 
-    return NextResponse.json({ success: true, data: data || [] });
+    return NextResponse.json({ success: true, data: (data || []).reverse() });
   } catch {
-    return NextResponse.json({ success: true, data: [] });
+    return NextResponse.json({success:false,error:"Messages unavailable"},{status:503});
   }
 }
 
@@ -66,9 +66,9 @@ function sanitizeMessageContent(raw: string): string {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { content, senderType, bookingId } = body;
+    const { content, bookingId } = body;
 
-    if (!content?.trim()) {
+    if (typeof content!=="string" || content.length>2000 || !content.trim()) {
       return NextResponse.json({ success: false, error: 'Empty message' }, { status: 400 });
     }
     if (!bookingId) {
@@ -95,13 +95,6 @@ export async function POST(req: NextRequest) {
     }
 
     const senderId = jwtUser.sub;
-    const resolvedType = jwtUser.userType || senderType || (bkRaw.worker_id === jwtUser.sub ? 'worker' : 'hirer');
-
-    // Fetch sender name
-    let senderName = resolvedType === 'worker' ? 'Worker' : 'Customer';
-    const { data: u } = await supabaseAdmin.from('users').select('name').eq('id', senderId).single();
-    if (u?.name) senderName = u.name;
-
     const sanitizedContent = sanitizeMessageContent(content.trim());
 
     const { data, error } = await supabaseAdmin
@@ -109,8 +102,6 @@ export async function POST(req: NextRequest) {
       .insert({
         booking_id: bookingId,
         sender_id: senderId,
-        sender_type: resolvedType,
-        sender_name: senderName,
         content: sanitizedContent,
         message_type: 'text',
         is_read: false,
@@ -120,11 +111,11 @@ export async function POST(req: NextRequest) {
 
     if (error) {
       console.error('[chat send]', error);
-      return NextResponse.json({ success: false, error: error.message });
+      return NextResponse.json({ success: false, error: "Send failed" },{status:503});
     }
 
     return NextResponse.json({ success: true, data });
   } catch {
-    return NextResponse.json({ success: false, error: 'Send failed' });
+    return NextResponse.json({ success: false, error: 'Send failed' },{status:503});
   }
 }

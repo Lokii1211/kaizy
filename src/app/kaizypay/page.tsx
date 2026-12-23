@@ -95,6 +95,7 @@ function InvoicePage(){
         {!payer&&!cash&&<p>Awaiting customer payment</p>}
         {mode==="unconfigured"&&<p>Online payments unavailable.</p>}
       </>}
+      {settled&&!payer&&<Link className="block underline" href={"/worker/review-hirer/"+row.id}>Review customer</Link>}
       {settled&&payer&&<Link className="block underline" href={"/booking/review?bookingId="+row.id}>Leave a review</Link>}
     </>}
     <button className="underline py-3" disabled={busy} onClick={()=>refresh(n=>n+1)}>Refresh status</button>

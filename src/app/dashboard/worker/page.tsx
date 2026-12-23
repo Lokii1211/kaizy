@@ -1,4 +1,5 @@
 "use client";
+import {subscribeToPush} from "@/lib/push";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
@@ -68,6 +69,7 @@ export default function WorkerDashboardPage() {
 
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pushStatus,setPushStatus]=useState("");
   const [isOnline, setIsOnline] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -240,7 +242,7 @@ export default function WorkerDashboardPage() {
       } catch {
         if(!controller.signal.aborted) setAlertNotice("Could not check requests. Retrying automatically…");
       }
-      if(!controller.signal.aborted)timer=setTimeout(refresh,5000);
+      if(!controller.signal.aborted)timer=setTimeout(refresh,2000);
     }
     refresh();
     return ()=>{controller.abort();clearTimeout(timer);};
@@ -646,6 +648,14 @@ export default function WorkerDashboardPage() {
 
       <section className="mx-5 mb-6 p-5 rounded-2xl" style={{background:"var(--bg-card)"}} aria-live="polite">
         <h2 className="font-bold">Job requests</h2>
+        {isOnline && <div className="my-3">
+          <button className="rounded-xl py-3 px-4 font-bold bg-orange-500 text-black" onClick={async()=>{
+            setPushStatus("Checking notifications…");
+            const ok=await subscribeToPush();
+            setPushStatus(ok?"Job notifications enabled on this device.":"Push unavailable. Check browser permission or keep this dashboard open.");
+          }}>Enable SOS & job notifications</button>
+          <p className="text-sm mt-2" role="status">{pushStatus}</p>
+        </div>}
         <p className="text-sm mt-2">{isOnline ? alertNotice : "Go online to receive requests near your location."}</p>
       </section>
 

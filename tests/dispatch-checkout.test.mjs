@@ -193,6 +193,7 @@ async function dispatch(overrides={},fail='',role='hirer'){
         insert(value){writes.push([table,value]);return this;},
         update(value){writes.push([table,value]);return this;},
         eq(){return this;},neq(){return this;},gte(){return this;},
+        in(key,ids){return {data:ids.map(id=>({id,availability_days:fail==="closed"?["none"]:null}))};},
         lte(){return {count:fail==='busy'?1:0};},
         upsert(){return {error:fail==='session'};},
         select(){return table==='job_alerts'?{data:[{id:'alert',worker_id:target}],error:fail==='alert'}:this;},
@@ -227,6 +228,7 @@ for(const [name,body,fail,role,expected] of [
   ['unavailable worker',{workerId:'33333333-3333-4333-8333-333333333333'},'','hirer',409],
   ['worker account',{},'','worker',403],
   ['lookup outage',{},'lookup','hirer',503],
+  ['outside worker hours',{scheduledFor:new Date(Date.now()+86400000).toISOString()},'closed','hirer',409],
   ['slot conflict',{scheduledFor:new Date(Date.now()+86400000).toISOString()},'busy','hirer',409]
 ]){
   test('no dispatch on '+name,async()=>{

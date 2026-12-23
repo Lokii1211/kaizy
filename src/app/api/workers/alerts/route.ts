@@ -5,7 +5,7 @@ import { getUserFromRequest } from "@/lib/auth";
 // ═══════════════════════════════════════════════════════
 // GET /api/workers/alerts
 // Returns pending job alerts for the authenticated worker.
-// Workers poll this every 8s to receive new job assignments.
+// Workers poll this every 2s to receive new job assignments.
 // ═══════════════════════════════════════════════════════
 
 export async function GET(req: NextRequest) {
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
         id,
         job_id,
         status,
-        round,
+        round,payout_amount,
         expires_at,
         jobs!inner (
           scheduled_for,
@@ -111,7 +111,7 @@ export async function GET(req: NextRequest) {
 
     const basePrice = Number(session?.estimated_price || job?.estimated_price || 400);
     const priceBump = Number(session?.price_bump || 0);
-    const earnings = Math.round(basePrice * (1 + priceBump / 100) * 0.9); // 90% worker payout
+    const earnings=Math.round(Number(alert.payout_amount || basePrice * (1 + priceBump/100)));
 
     const expiresAt = new Date(alert.expires_at).getTime();
     const secondsLeft = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));

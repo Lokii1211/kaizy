@@ -152,27 +152,12 @@ function BookingContent() {
     chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" });
   }, [state.messages.length]);
 
-  // Generate time slots for scheduled booking
-  const getTimeSlots = () => {
-    const now = new Date();
-    const slots: { label: string; value: string; icon: string }[] = [];
-    const h = now.getHours();
-
-    if (h < 17) slots.push({ label: "Today Evening", value: "today_evening", icon: "🌇" });
-    if (h < 20) slots.push({ label: "Today Night", value: "today_night", icon: "🌙" });
-
-    slots.push(
-      { label: "Tomorrow Morning", value: "tomorrow_morning", icon: "🌅" },
-      { label: "Tomorrow Afternoon", value: "tomorrow_afternoon", icon: "☀️" },
-      { label: "Tomorrow Evening", value: "tomorrow_evening", icon: "🌇" },
-      { label: "Day After Tomorrow", value: "day_after", icon: "📅" },
-    );
-    const requested=searchParams.get("slot");
-    if(requested && Date.parse(requested)>Date.now()) slots.unshift({label:new Date(requested).toLocaleString("en-IN"),value:requested,icon:"📅"});
-    return slots;
-  };
-
-  // ── STEP 1: SELECT TRADE + PROBLEM ──
+  // A Tamil Nadu service slot always follows IST, even from a different device timezone.
+  const localIST=(ts:number)=>new Date(ts+19800000).toISOString().slice(0,16);
+  const getTimeSlots=()=>[0,1].flatMap(day=>[9,13,17,18,19,20].map(hour=>{
+    const value=localIST(Date.now()+day*86400000).slice(0,10)+"T"+String(hour).padStart(2,"0")+":00+05:30";
+    return {value:new Date(value).toISOString(),icon:hour<17?"☀️":"🌇",label:(day?"Tomorrow ":"Today ")+(hour%12 || 12)+(hour<12?" AM":" PM")};
+  })).filter(s=>Date.parse(s.value)>Date.now());
   if (state.status === "idle") {
     return (
       <div className="min-h-screen pb-20" style={{ background: "var(--bg-app)" }}>
@@ -222,7 +207,14 @@ function BookingContent() {
           {/* Schedule Time Slots (only for scheduled mode) */}
           {bookingMode === "scheduled" && (
             <div className="mb-5">
-              <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>When do you need?</p>
+              <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>Select appointment time · IST</p>
+              <label className="block text-sm mb-3">Custom date and time (up to 7 days)
+                <input className="block p-3 border rounded-xl w-full min-w-0" type="datetime-local"
+                  min={localIST(Date.now()+60000)} max={localIST(Date.now()+604800000)}
+                  value={Number.isFinite(Date.parse(scheduledTime))?localIST(Date.parse(scheduledTime)):""}
+                  onChange={e=>setScheduledTime(e.target.value?new Date(e.target.value+"+05:30").toISOString():"")} />
+              </label>
+              <p className="mb-3 text-sm" role="status">The worker must accept now. Service starts at the selected time.</p>
               <div className="grid grid-cols-2 gap-2">
                 {getTimeSlots().map(slot => (
                   <button key={slot.value} onClick={() => setScheduledTime(slot.value)}
@@ -415,13 +407,9 @@ function BookingContent() {
                 if (!locationCoords) return;
                 let slot:string|undefined;
                 if(bookingMode==="scheduled"){
-                  if(!getTimeSlots().some(t=>t.value===scheduledTime)){alert("Choose a future time.");return;}
-                  const d=new Date();
-                  if(scheduledTime.startsWith("tomorrow")) d.setDate(d.getDate()+1);
-                  if(scheduledTime==="day_after") d.setDate(d.getDate()+2);
-                  const hours:Record<string,number>={today_evening:18,today_night:21,tomorrow_morning:9,tomorrow_afternoon:13,tomorrow_evening:18,day_after:10};
-                  if(hours[scheduledTime]) d.setHours(hours[scheduledTime],0,0,0);
-                  slot=hours[scheduledTime]?d.toISOString():scheduledTime;
+                  const time=Date.parse(scheduledTime);
+                  if(!Number.isFinite(time)||time<=Date.now()||time>Date.now()+604800000){alert("Choose a future time within 7 days.");return;}
+                  slot=new Date(time).toISOString();
                 }
                 startSearch(selectedTrade,problem,{...locationCoords,label:locationLabel,slot,workerId:searchParams.get("workerId")||undefined});
               }
@@ -549,7 +537,7 @@ function BookingContent() {
     <section className="p-6 text-center space-y-5" aria-live="polite">
       <h1 className="font-bold text-xl">Waiting for {state.selectedWorker?.name || "a worker"}</h1>
       <p>Request sent. Your booking is confirmed only when the worker accepts.</p>
-      {state.servicePoint?.slot && <p>{new Date(state.servicePoint.slot).toLocaleString("en-IN")}</p>}
+      {state.servicePoint?.slot && <p>{new Date(state.servicePoint.slot).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST</p>}
       {state.error && <p role="alert">{state.error}</p>}
       <button className="underline p-3" onClick={cancelBooking}>Cancel request</button>
       <Link href="/my-bookings" className="block underline">My bookings</Link>

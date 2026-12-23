@@ -280,17 +280,18 @@ export default function SettingsPage() {
 
     setIsDeleting(true);
     try {
-      await fetch("/api/auth/delete-account", {
+      const response=await fetch("/api/auth/delete-account", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: "User requested deletion from settings" }),
+        body: JSON.stringify({ confirm:"DELETE", reason: "User requested deletion from settings" }),
       });
-
+      const result=await response.json();
+      if(!response.ok || !result.success) {showToast(result.error||"Could not request deletion");return;}
       setShowDeleteModal(false);
       if (logout) logout();
       router.replace("/login");
     } catch {
-      showToast("Could not schedule deletion");
+      showToast("Could not request deletion");
     } finally {
       setIsDeleting(false);
     }
@@ -713,10 +714,10 @@ export default function SettingsPage() {
           >
             <span className="text-[36px] block text-center">⚠️</span>
             <h3 className="text-[17px] font-black text-center" style={{ color: "var(--text-1)" }}>
-              Delete Account Permanently?
+              Request account deletion?
             </h3>
             <p className="text-[12px] font-medium text-gray-400 text-center leading-relaxed">
-              Your KaazyScore, ratings, and job history will be scheduled for permanent deletion in 30 days under DPDP Act 2023.
+              Your account will be deactivated immediately. Data removal requires a separate review.
             </p>
 
             <div className="space-y-1">
@@ -748,7 +749,7 @@ export default function SettingsPage() {
                 disabled={deleteConfirmationText !== "DELETE" || isDeleting}
                 className="flex-1 py-3 rounded-[14px] text-[12px] font-black bg-red-500 text-white disabled:opacity-40"
               >
-                {isDeleting ? "Scheduling..." : "Delete Forever"}
+                {isDeleting ? "Scheduling..." : "Submit request"}
               </button>
             </div>
           </div>

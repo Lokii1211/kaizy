@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const { bookingId, rating, tags = [], comment = "" } = body;
 
-    if (!bookingId || !rating) {
+    if (!bookingId || !Number.isInteger(rating) || rating<1 || rating>3 || typeof comment!=="string" || !Array.isArray(tags)) {
       return NextResponse.json(
         { success: false, error: "bookingId and rating are required" },
         { status: 400 }
@@ -41,19 +41,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can review the customer" }, { status: 403 });
     }
 
+    if(!["completed","confirmed","paid"].includes(booking.status) || !["captured","released"].includes(booking.payment_status))return NextResponse.json({success:false,error:"Complete payment before reviewing."},{status:409});
     // Insert into hirer_reviews table
     const { error: insertErr } = await supabase.from("hirer_reviews").insert({
       booking_id: bookingId,
       reviewer_id: callerId,
       hirer_id: hirerId,
       rating: Math.max(1, Math.min(3, rating)),
-      tags,
-      comment,
+      tags:tags.filter(t=>typeof t==="string" && t.length<=60).slice(0,10),
+      comment:comment.slice(0,1500),
       created_at: new Date().toISOString(),
     });
 
     if (insertErr) {
-      console.warn("[hirer_reviews insert warning]", insertErr);
+      return NextResponse.json({success:false,error:insertErr.code==="23505"?"Already reviewed":"Could not save review"},{status:insertErr.code==="23505"?409:503});
     }
 
     return NextResponse.json({

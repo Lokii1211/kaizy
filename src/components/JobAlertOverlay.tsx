@@ -55,8 +55,7 @@ export default function JobAlertOverlay({ alert, onAccept, onDecline }: JobAlert
 
   const confirmDecline = () => onDecline(alert.id);
 
-  const urgencyMultiplier = alert.isEmergency ? 1.8 : 1;
-  const displayEarnings = Math.round(alert.earnings * urgencyMultiplier);
+  const displayEarnings = Math.round(alert.earnings);
   const progress = (timeLeft / 45) * 100;
 
   const declineReasons = ["Too far away", "Currently busy", "Don't have tools", "Taking a break", "Other"];
@@ -114,7 +113,7 @@ export default function JobAlertOverlay({ alert, onAccept, onDecline }: JobAlert
           <div className="rounded-[14px] p-3 mb-3 text-center"
                style={{ background: "var(--danger-tint)", border: "1px solid var(--danger)" }}>
             <p className="text-[12px] font-bold" style={{ color: "var(--danger)" }}>
-              🆘 Emergency · 1.8× pay · Nearest worker priority
+              🆘 Urgent request · First available worker
             </p>
           </div>
         )}
@@ -134,7 +133,7 @@ export default function JobAlertOverlay({ alert, onAccept, onDecline }: JobAlert
           <div className="grid grid-cols-3 gap-2 mb-4">
             {[
               { v: `${alert.distance}`, u: "km", l: "Distance", c: "var(--text-1)", bg: "var(--bg-surface)" },
-              { v: `₹${displayEarnings}`, u: "", l: "Earnings", c: alert.isEmergency ? "var(--danger)" : "var(--brand)", bg: alert.isEmergency ? "var(--danger-tint)" : "var(--brand-tint)" },
+              { v: `₹${displayEarnings}`, u: "", l: "Estimate", c: alert.isEmergency ? "var(--danger)" : "var(--brand)", bg: alert.isEmergency ? "var(--danger-tint)" : "var(--brand-tint)" },
               { v: `${alert.eta}`, u: "min", l: "ETA", c: "var(--text-1)", bg: "var(--bg-surface)" },
             ].map(s => (
               <div key={s.l} className="rounded-[14px] p-3 text-center" style={{ background: s.bg }}>
@@ -173,7 +172,7 @@ export default function JobAlertOverlay({ alert, onAccept, onDecline }: JobAlert
         <button onClick={() => onAccept(alert.id)}
                 className="flex-1 rounded-[16px] py-4 text-[14px] font-black text-white active:scale-95 transition-transform"
                 style={{ background: "var(--success)", boxShadow: "0 8px 24px -4px rgba(52,211,153,0.4)" }}>
-          ✓ ACCEPT · ₹{displayEarnings}
+          ✓ ACCEPT REQUEST
         </button>
       </div>
     </div>

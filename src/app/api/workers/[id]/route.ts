@@ -22,8 +22,8 @@ export async function GET(
     // 1. Fetch worker profile joined with users
     const { data: worker, error: workerError } = await supabase
       .from("worker_profiles")
-      .select("*, users(id, name, city, profile_photo)")
-      .eq("id", id)
+      .select("*, users!inner(id, name, city, profile_photo)")
+      .eq("id", id).eq("users.is_active",true)
       .single();
 
     if (workerError || !worker) {
@@ -82,21 +82,8 @@ export async function GET(
 
     // No pricing rows = honest empty list; never fabricate services/prices.
 
-    // 3. Fetch portfolio photos from worker_photos
-    let portfolioPhotos: { id: string; photo_url: string; caption?: string }[] = [];
-    try {
-      const { data: photoData } = await supabase
-        .from("worker_photos")
-        .select("id, photo_url, caption")
-        .eq("worker_id", id)
-        .order("created_at", { ascending: false });
-
-      if (photoData) {
-        portfolioPhotos = photoData;
-      }
-    } catch (e) {
-      console.error("[worker_photos query]", e);
-    }
+    // No public portfolio table is provisioned yet.
+    const portfolioPhotos: { id: string; photo_url: string; caption?: string }[] = [];
 
     // 4. Fetch reviews & rating breakdown
     let reviews: {
@@ -192,9 +179,9 @@ export async function GET(
       aadhaar_verified: Boolean(worker.aadhaar_verified),
       cert_verified: Boolean(worker.cert_verified),
       is_online: Boolean(worker.is_online && worker.is_available),
-      avail_days: worker.avail_days || ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-      avail_from: worker.shift_start || "08:00",
-      avail_to: worker.shift_end || "20:00",
+      avail_days: worker.availability_days || ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      avail_from: worker.available_from || "08:00",
+      avail_to: worker.available_to || "20:00",
       distance,
       min_price: minStartingPrice,
       pricing: pricingList,

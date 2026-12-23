@@ -22,7 +22,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: "Kaizy — India's Workforce OS",
-  description: "Find verified electricians, plumbers, mechanics & more in minutes. Same-day UPI payments. Built for 55 crore skilled workers in India.",
+  description: "Search for nearby electricians, plumbers and mechanics in Tamil Nadu. Schedule a visit or request urgent help.",
   keywords: ["Kaizy","workforce","skilled workers","India","electrician","plumber","KaizyScore","KaizyPass","KaizySOS","UPI"],
   manifest: "/manifest.json",
   appleWebApp: { capable: true, statusBarStyle: "default", title: "Kaizy" },

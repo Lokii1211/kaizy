@@ -66,10 +66,11 @@ export async function sendPushNotification(userId: string, title: string, body: 
     const webpush = (await import('web-push')).default;
     await webpush.sendNotification(
       subscription,
-      JSON.stringify({ title, body, url: url || '/', icon: '/icon-192.png' })
+      JSON.stringify({ title, body, url: url || '/', icon: '/icon-192.png' }),
+      { timeout:3500, TTL:url==='/dashboard/worker'?40:3600, urgency:'high' }
     );
   } catch (error) {
-    console.error('[push] sendPushNotification failed:', error);
+    console.warn('[push] Notification unavailable');
   }
 }
 

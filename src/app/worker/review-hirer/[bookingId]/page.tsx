@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
-import { getSupabase } from "@/lib/supabase";
+
 import UserAvatar from "@/components/UserAvatar";
-import LoadingShell from "@/components/LoadingShell";
+
 
 // ============================================================
 // WORKER REVIEW SCREEN (Rating the Customer)
@@ -33,41 +33,12 @@ export default function WorkerReviewHirerPage() {
   const params = useParams();
   const bookingId = params?.bookingId as string;
 
-  const [hirerName, setHirerName] = useState<string>("Customer");
-  const [loading, setLoading] = useState(true);
-
+  const hirerName="Customer";
   // 3-star rating: 3 = Great, 2 = Okay, 1 = Difficult
   const [rating, setRating] = useState<number>(3);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
-
-  const supabase = useMemo(() => getSupabase(), []);
-
-  useEffect(() => {
-    if (!bookingId) return;
-
-    const fetchCustomer = async () => {
-      try {
-        const { data, error } = await supabase
-          .from("bookings")
-          .select("*, jobs(*, users(*))")
-          .eq("id", bookingId)
-          .single();
-
-        if (!error && data) {
-          const userObj = data.jobs?.users || {};
-          setHirerName(userObj.name || "Customer");
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchCustomer();
-  }, [bookingId, supabase]);
 
   const handleToggleTag = (tag: string) => {
     setSelectedTags((prev) =>
@@ -78,7 +49,7 @@ export default function WorkerReviewHirerPage() {
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
-      await fetch("/api/reviews/hirer", {
+      const response=await fetch("/api/reviews/hirer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -89,15 +60,17 @@ export default function WorkerReviewHirerPage() {
         }),
       });
 
-      router.replace("/dashboard/worker");
+      const result=await response.json();
+      if(!response.ok || !result.success){alert(result.error||"Review not saved");return;}
+      router.replace("/worker/my-jobs");
     } catch {
-      router.replace("/dashboard/worker");
+      alert("Review not saved. Try again.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (loading) return <LoadingShell />;
+
 
   const tagsToShow = rating >= 2 ? POSITIVE_CUSTOMER_TAGS : NEGATIVE_CUSTOMER_TAGS;
 

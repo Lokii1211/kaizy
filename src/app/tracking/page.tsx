@@ -72,6 +72,7 @@ function TrackingContent() {
   const { isDark } = useTheme();
   const { user } = useAuth();
 
+  const [scheduled,setScheduled]=useState("");
   const [tracking, setTracking] = useState<TrackingData | null>(null);
   const [worker, setWorker] = useState<WorkerInfo | null>(null);
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
@@ -152,6 +153,7 @@ function TrackingContent() {
       // Check booking for quote status
       if (bookingJson.success && bookingJson.data) {
         const bk = bookingJson.data;
+        setScheduled(bk.scheduled_for || "");
         setBookingStatusExt(bk.status || "");
         setWorkerPhone(bk.worker_phone || "");
         setBookingAmount(Number(bk.total_amount)||0);
@@ -235,18 +237,12 @@ function TrackingContent() {
     } catch {}
   }, [bookingId]);
 
-  useEffect(() => { if (showChat) fetchMessages(); }, [showChat, fetchMessages]);
-
-  // Realtime chat messages
-  useEffect(() => {
-    if (!bookingId || !supabase) return;
-    const ch = supabase.channel(`chat-${bookingId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `booking_id=eq.${bookingId}` },
-        (p) => setMessages(prev => [...prev, p.new as ChatMessage])
-      )
-      .subscribe();
-    return () => { supabase.removeChannel(ch); };
-  }, [bookingId]);
+  useEffect(()=>{
+    if(!showChat || !bookingId)return;
+    fetchMessages();
+    const timer=setInterval(fetchMessages,3000);
+    return ()=>clearInterval(timer);
+  },[showChat,bookingId,fetchMessages]);
 
   // Realtime booking status — catch quote_sent from worker
   useEffect(() => {
@@ -280,15 +276,16 @@ function TrackingContent() {
   const sendMessage = async (text: string) => {
     const content = (text || chatInput).trim();
     if (!content) return;
-    setChatInput("");
+    if(!content || !bookingId)return;
     try {
-      await fetch("/api/chat", {
+      const response=await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content, bookingId, senderType: "hirer" }),
       });
-      fetchMessages();
-    } catch {}
+      if(!response.ok || !(await response.json()).success) throw Error();
+      setChatInput("");fetchMessages();
+    } catch {alert("Message not sent. Please retry.");}
   };
 
   const handleQuoteAction = async (action: "approve" | "reject") => {
@@ -341,7 +338,7 @@ function TrackingContent() {
           </p>
           <div className="flex items-center gap-1.5 mt-0.5">
             <div className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: cfg.color }} />
-            <p className="text-[10px] font-bold" style={{ color: cfg.color }}>{cfg.label}</p>
+            <p className="text-[10px] font-bold" style={{ color: cfg.color }}>{scheduled && status==="accepted"?"Scheduled · "+new Date(scheduled).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})+" IST":cfg.label}</p>
           </div>
         </div>
         <button onClick={() => setShowChat(c => !c)}

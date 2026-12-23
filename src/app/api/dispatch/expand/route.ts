@@ -1,3 +1,4 @@
+import {createNotification} from "@/lib/push-server";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getUserFromRequest } from "@/lib/auth";
@@ -90,7 +91,9 @@ export async function POST(req: NextRequest) {
     }
 
     // Update job expires_at
-    await supabase.from("jobs").update({ expires_at: newExpiresAt }).eq("id", jobId);
+    const {data:active,error:updateError}=await supabase.from("jobs").update({ expires_at: newExpiresAt }).eq("id", jobId).eq("status","searching").select("id").maybeSingle();
+    if(!active||updateError)return NextResponse.json({success:false,error:"Search is no longer active"},{status:409});
+    await Promise.allSettled(newAlerts.map((a:{worker_id:string})=>createNotification(a.worker_id,"JOB_ALERT","SOS · Nearby request","Open Kaizy to respond before the alert expires.",{jobId,url:"/dashboard/worker",emergency:true})));
 
     return NextResponse.json({
       success: true,

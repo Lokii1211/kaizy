@@ -45,7 +45,7 @@ export async function subscribeToPush(): Promise<boolean> {
       return false;
     }
 
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await Promise.race([navigator.serviceWorker.ready,new Promise<never>((_,reject)=>setTimeout(()=>reject(Error("Service worker not ready")),8000))]);
 
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
@@ -80,7 +80,7 @@ export async function unsubscribeFromPush(): Promise<boolean> {
   try {
     if (!isPushSupported()) return false;
 
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await Promise.race([navigator.serviceWorker.ready,new Promise<never>((_,reject)=>setTimeout(()=>reject(Error("Service worker not ready")),8000))]);
     const subscription = await registration.pushManager.getSubscription();
 
     if (subscription) {

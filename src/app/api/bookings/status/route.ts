@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
     // cancellation is either party. Fail closed.
     const { data: partyBooking } = await supabaseAdmin
       .from("bookings")
-      .select("id, job_id, status, worker_id, hirer_id, quote_approved_at,total_amount, jobs(hirer_id)")
+      .select("id, job_id, status, worker_id, hirer_id, scheduled_for, quote_approved_at,total_amount, jobs(hirer_id)")
       .or(`id.eq.${id},job_id.eq.${id}`)
       .limit(1)
       .maybeSingle();
@@ -177,6 +177,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Forbidden: only the assigned worker can set this status" }, { status: 403 });
     }
 
+    if(partyBooking.scheduled_for && status!=="cancelled" && Date.parse(partyBooking.scheduled_for)>Date.now()+(status==="en_route"?3600000:0)) return NextResponse.json({success:false,error:"Scheduled visit is not due yet"},{status:409});
     id=partyBooking.id;
     if(status===partyBooking.status) return NextResponse.json({success:true,status});
     const transitions:Record<string,string[]> = {
