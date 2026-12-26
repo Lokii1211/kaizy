@@ -14,12 +14,12 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const { category = "General", description = "", screenshotUrl = null } = body;
 
-    if (!description.trim()) {
+    if (typeof description!=="string"||!description.trim()||description.length>4000) {
       return NextResponse.json({ success: false, error: "Description is required" }, { status: 400 });
     }
 
     const supabase = getSupabase();
-    await supabase.from("bug_reports").insert({
+    const {error}=await supabase.from("bug_reports").insert({
       user_id: userId,
       category,
       description: description.trim(),
@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
       created_at: new Date().toISOString(),
     });
 
+    if(error)return NextResponse.json({success:false,error:"Could not save report"},{status:503});
     return NextResponse.json({
       success: true,
       message: "Bug report submitted. Thank you for helping improve Kaizy!",

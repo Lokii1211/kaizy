@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
-import { getSupabase } from "@/lib/supabase";
+import {useI18n} from "@/components/I18nProvider";
 import UserAvatar from "@/components/UserAvatar";
 import LoadingShell from "@/components/LoadingShell";
 import { formatPrice } from "@/lib/formatters";
@@ -16,14 +16,7 @@ import { formatPrice } from "@/lib/formatters";
 // Notification Prefs · Worker Pricing & Availability · DPDP Account Deletion · Bug Reports
 // ============================================================
 
-const LANGUAGES = [
-  { code: "ta", label: "தமிழ்" },
-  { code: "hi", label: "हिन्दी" },
-  { code: "te", label: "తెలుగు" },
-  { code: "bn", label: "বাংলা" },
-  { code: "kn", label: "ಕನ್ನಡ" },
-  { code: "en", label: "English" },
-];
+const LANGUAGES = [{code:"ta",label:"தமிழ்"},{code:"en",label:"English"}] as const;
 
 interface WorkerPricingRow {
   id: string;
@@ -34,9 +27,13 @@ interface WorkerPricingRow {
 }
 
 export default function SettingsPage() {
-  const { isDark, toggle } = useTheme();
+  const { isDark, preference:selectedTheme, setPreference } = useTheme();
+  const {locale:selectedLang,setLocale}=useI18n();
+  const l=(en:string,ta:string)=>selectedLang==="ta"?ta:en;
   const router = useRouter();
-  const { user, userType: authUserType, logout } = useAuth();
+  const { user, userType: authUserType, logout,loading:authLoading,login } = useAuth();
+  const [signingOut,setSigningOut]=useState(false);
+  const [loadError,setLoadError]=useState(false);
 
   const [loading, setLoading] = useState(true);
 
@@ -48,13 +45,12 @@ export default function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Verification Stats
-  const [verificationLvl, setVerificationLvl] = useState(1);
+  const [verificationLvl, setVerificationLvl] = useState(0);
   const [aadhaarVerified, setAadhaarVerified] = useState(false);
   const [certVerified, setCertVerified] = useState(false);
 
   // Appearance
-  const [selectedTheme, setSelectedTheme] = useState<"dark" | "light" | "system">("dark");
-  const [selectedLang, setSelectedLang] = useState<string>("en");
+
 
   // Notifications
   const [notifPrefs, setNotifPrefs] = useState({
@@ -97,7 +93,7 @@ export default function SettingsPage() {
   // Toast
   const [toast, setToast] = useState<string | null>(null);
 
-  const supabase = useMemo(() => getSupabase(), []);
+
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -113,15 +109,17 @@ export default function SettingsPage() {
 
   // ── 1. FETCH USER PROFILE & SETTINGS ──
   const fetchSettings = useCallback(async () => {
+    setLoading(true);setLoadError(false);
     try {
       const me = await fetch("/api/auth/me", {cache:"no-store"});
       const userData = me.ok ? (await me.json()).data : null;
 
+      if(!userData)throw Error();
       if (userData) {
         setName(userData.name || "User");
         setPhone(userData.phone || "");
         setPhotoUrl(userData.profile_photo || null);
-        setSelectedLang(userData.language || "en");
+
 
         if (userData.notification_prefs) {
           setNotifPrefs((prev) => ({ ...prev, ...userData.notification_prefs }));
@@ -130,7 +128,7 @@ export default function SettingsPage() {
         const wp = userData.worker_profile;
         if (wp) {
           setVerificationLvl(wp.verification_lvl ?? 0);
-          setAadhaarVerified(Boolean(wp.aadhaar_verified || wp.verification_lvl >= 2));
+          setAadhaarVerified(Boolean(wp.aadhaar_verified));
           setCertVerified(Boolean(wp.cert_verified));
           setUpiId(wp.upi_id || "");
           if (wp.availability_days) setAvailDays(wp.availability_days);
@@ -140,45 +138,29 @@ export default function SettingsPage() {
         }
       }
 
-      // Fetch pricing rows
-      const { data: pricingData } = await supabase
-        .from("market_pricing")
-        .select("*")
-        .limit(6);
-
-      if (pricingData) {
-        setPricingList(
-          pricingData.map((p) => ({
-            id: p.id,
-            problem_type: p.problem_type,
-            display_name: p.display_name || p.problem_type.replace(/_/g, " "),
-            price_min: Number(p.price_min) || 299,
-            price_max: Number(p.price_max) || 699,
-          }))
-        );
+      if(userData.user_type==="worker"){
+        const result=await fetch("/api/pricing/market?trade="+encodeURIComponent(userData.trade||"")).then(r=>r.json()).catch(()=>null);
+        if(result?.success&&Array.isArray(result.data))setPricingList(result.data.slice(0,6).map((p:WorkerPricingRow)=>({...p,id:p.id||p.problem_type})));
       }
     } catch (err) {
-      console.error("[fetchSettings err]", err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
-
-  useEffect(() => {
-    fetchSettings();
-  }, [fetchSettings]);
-
-  // Sync theme
-  useEffect(() => {
-    const savedTheme = (localStorage.getItem("kaizy_theme") as "dark" | "light" | "system") || "dark";
-    setSelectedTheme(savedTheme);
   }, []);
+
+  useEffect(()=>{
+    if(authLoading)return;
+    if(!user){router.replace("/login");return;}
+    fetchSettings();
+  },[fetchSettings,authLoading,user?.id,router]);
 
   // ── SAVE PROFILE (NAME & PHOTO) ──
   const handleSaveProfile = async () => {
     setSavingProfile(true);
     try {
-      await saveProfile({ name, profile_photo: photoUrl });
+      await saveProfile({ name:name.trim() });
+      if(user)login({...user,name:name.trim()});
       setIsEditingProfile(false);
       showToast("Profile updated successfully ✓");
     } catch {
@@ -189,30 +171,22 @@ export default function SettingsPage() {
   };
 
   // ── CHANGE THEME ──
-  const handleThemeChange = (theme: "dark" | "light" | "system") => {
-    setSelectedTheme(theme);
-    localStorage.setItem("kaizy_theme", theme);
+  const handleThemeChange=(theme:"dark"|"light"|"system")=>setPreference(theme);
 
-    if (theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
-      document.documentElement.classList.add("dark");
-      document.documentElement.classList.remove("light");
-    } else {
-      document.documentElement.classList.add("light");
-      document.documentElement.classList.remove("dark");
-    }
-
-    if (toggle) toggle();
-    showToast(`Theme changed to ${theme}`);
+  const handleLangChange=async(langCode:"en"|"ta")=>{
+    setLocale(langCode);
+    try{await saveProfile({language:langCode});}
+    catch{showToast(langCode==="ta"?"இந்த சாதனத்தில் மட்டும் மொழி மாற்றப்பட்டது":"Language changed on this device only");}
   };
 
-  // ── CHANGE LANGUAGE ──
-  const handleLangChange = async (langCode: string) => {
-    setSelectedLang(langCode);
-    localStorage.setItem("kaizy_lang", langCode);
-    try {
-      await saveProfile({ language: langCode });
-    } catch { showToast("Language changed on this device only"); return; }
-    showToast(`Language switched to ${LANGUAGES.find((l) => l.code === langCode)?.label}`);
+  const handleLogout=async()=>{
+    if(signingOut)return;
+    setSigningOut(true);
+    try{
+      const response=await fetch("/api/auth/logout",{method:"POST"});
+      if(!response.ok||!(await response.json()).success)throw Error();
+      logout();window.location.replace("/login");
+    }catch{showToast(l("Could not sign out. Retry.","வெளியேற முடியவில்லை. மீண்டும் முயலவும்."));setSigningOut(false);}
   };
 
   // ── TOGGLE NOTIFICATION PREF ──
@@ -255,6 +229,7 @@ export default function SettingsPage() {
     try {
       const res = await fetch("/api/privacy/export", { method: "POST" });
       const json = await res.json();
+      if (!res.ok||!json.success||!json.data)throw Error();
       if (json.success && json.data) {
         const blob = new Blob([JSON.stringify(json.data, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -262,6 +237,7 @@ export default function SettingsPage() {
         a.href = url;
         a.download = json.filename || "kaizy-personal-data.json";
         a.click();
+        URL.revokeObjectURL(url);
         showToast("Data exported under DPDP Act 2023 ✓");
       }
     } catch {
@@ -306,7 +282,7 @@ export default function SettingsPage() {
 
     setSubmittingBug(true);
     try {
-      await fetch("/api/support/bug-report", {
+      const response=await fetch("/api/support/bug-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -315,6 +291,7 @@ export default function SettingsPage() {
         }),
       });
 
+      if(!response.ok||!(await response.json()).success)throw Error();
       setShowBugModal(false);
       setBugDescription("");
       showToast("Bug report submitted! Thank you for helping Kaizy.");
@@ -325,13 +302,14 @@ export default function SettingsPage() {
     }
   };
 
-  if (loading) return <LoadingShell />;
+  if (loading||authLoading||!user) return <LoadingShell />;
+  if(loadError)return <section className="kaizy-workspace p-4"><div className="khistory-notice" role="alert">{l("Could not load settings.","அமைப்புகளை ஏற்ற முடியவில்லை.")}<button className="khistory-primary" onClick={fetchSettings}>{l("Retry","மீண்டும் முயலவும்")}</button><button className="khistory-secondary" onClick={handleLogout} disabled={signingOut}>{l("Sign out","வெளியேறு")}</button></div></section>;
 
   const isWorker = authUserType === "worker" || Boolean(user?.user_type === "worker");
 
   return (
     <div
-      className="min-h-screen pb-28 select-none"
+      className="kaizy-workspace min-h-screen pb-28"
       style={{ background: isDark ? "var(--bg-app)" : "#F9FAFB" }}
     >
       {/* ── TOAST MESSAGE ── */}
@@ -361,7 +339,7 @@ export default function SettingsPage() {
           className="text-[18px] font-black"
           style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}
         >
-          Settings & Profile
+          {l("Settings & Profile","அமைப்புகள் மற்றும் கணக்கு")}
         </h1>
         <div className="w-9" />
       </div>
@@ -374,22 +352,10 @@ export default function SettingsPage() {
           className="p-5 rounded-[24px] border shadow-sm space-y-4"
           style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
         >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="relative">
-                <UserAvatar name={name} size={54} />
-                <label className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#FF6B00] text-white flex items-center justify-center text-[10px] cursor-pointer shadow-md">
-                  📷
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setPhotoUrl(URL.createObjectURL(f));
-                    }}
-                    className="hidden"
-                  />
-                </label>
+                <UserAvatar name={name} src={photoUrl} size={54} />
               </div>
 
               <div>
@@ -405,7 +371,7 @@ export default function SettingsPage() {
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="p-1.5 rounded-[8px] text-[14px] font-bold border outline-none"
+                    className="w-full min-w-0 p-2 rounded-[8px] text-[16px] font-bold border outline-none"
                     style={{ background: "var(--bg-surface)", color: "var(--text-1)" }}
                   />
                 )}
@@ -414,23 +380,24 @@ export default function SettingsPage() {
 
             <button
               type="button"
+              disabled={savingProfile}
               onClick={() => {
                 if (isEditingProfile) handleSaveProfile();
                 else setIsEditingProfile(true);
               }}
               className="px-3.5 py-1.5 rounded-full text-[11px] font-black bg-[#FF6B00] text-white active:scale-95 transition-all shadow-sm"
             >
-              {savingProfile ? "Saving..." : isEditingProfile ? "Save ✓" : "Edit"}
+              {savingProfile?l("Saving…","சேமிக்கிறது…"):isEditingProfile?l("Save","சேமி"):l("Edit","திருத்து")}
             </button>
           </div>
 
           {/* Verification Status List */}
           <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--border-2)" }}>
             <span className="text-[10px] font-black uppercase text-gray-400 tracking-wider block">
-              Verification Status
+              {l("Verification Status","சரிபார்ப்பு நிலை")}
             </span>
             <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
-              <span className="text-green-500">✓ Phone Verified</span>
+              <span style={{color:"var(--text-2)"}}>{l("Phone verification pending","மொபைல் சரிபார்ப்பு நிலுவை")}</span>
               <span className={photoUrl ? "text-green-500" : "text-gray-400"}>
                 {photoUrl ? "✓ Profile Photo" : "○ No Photo"}
               </span>
@@ -447,7 +414,7 @@ export default function SettingsPage() {
                 href="/onboarding/worker/verification"
                 className="block text-[11px] font-black text-[#FF6B00] pt-1 underline"
               >
-                Complete verification → earn 3x more jobs
+                {l("Complete verification","சரிபார்ப்பை முடிக்கவும்")}
               </Link>
             )}
           </div>
@@ -461,18 +428,18 @@ export default function SettingsPage() {
           style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
         >
           <span className="text-[11px] font-black uppercase text-gray-400 tracking-wider block">
-            Appearance & Language
+            {l("Appearance & Language","தோற்றம் மற்றும் மொழி")}
           </span>
 
           {/* Theme 3-option radio */}
           <div>
-            <span className="text-[12px] font-bold text-gray-400 block mb-2">Theme Mode</span>
+            <span className="text-[12px] font-bold text-gray-400 block mb-2">{l("Theme Mode","தோற்ற முறை")}</span>
             <div className="flex gap-2">
               {(["dark", "light", "system"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
-                  onClick={() => handleThemeChange(t)}
+                  aria-pressed={selectedTheme===t} onClick={() => handleThemeChange(t)}
                   className="flex-1 py-2.5 rounded-[12px] text-[12px] font-black border capitalize active:scale-95 transition-all"
                   style={{
                     background: selectedTheme === t ? "#FF6B00" : "var(--bg-surface)",
@@ -488,13 +455,13 @@ export default function SettingsPage() {
 
           {/* Language chips */}
           <div className="pt-2 border-t" style={{ borderColor: "var(--border-2)" }}>
-            <span className="text-[12px] font-bold text-gray-400 block mb-2">App Language</span>
+            <span className="text-[12px] font-bold text-gray-400 block mb-2">{l("App Language","செயலி மொழி")}</span>
             <div className="flex flex-wrap gap-1.5">
               {LANGUAGES.map((l) => (
                 <button
                   key={l.code}
                   type="button"
-                  onClick={() => handleLangChange(l.code)}
+                  aria-pressed={selectedLang===l.code} onClick={() => handleLangChange(l.code)}
                   className="px-3 py-1.5 rounded-full text-[11px] font-black border transition-all active:scale-95"
                   style={{
                     background: selectedLang === l.code ? "#FF6B00" : "var(--bg-surface)",
@@ -517,7 +484,7 @@ export default function SettingsPage() {
           style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
         >
           <span className="text-[11px] font-black uppercase text-gray-400 tracking-wider block">
-            Notification Preferences
+            {l("Notification Preferences","அறிவிப்பு விருப்பங்கள்")}
           </span>
 
           <div className="divide-y divide-gray-100 dark:divide-gray-800 text-[13px]">
@@ -527,7 +494,7 @@ export default function SettingsPage() {
               </span>
               <input
                 type="checkbox"
-                checked={notifPrefs.push_job_alerts}
+                aria-label="Emergency job alerts" checked={notifPrefs.push_job_alerts}
                 onChange={() => handleToggleNotif("push_job_alerts")}
                 className="w-5 h-5 accent-[#FF6B00]"
               />
@@ -539,7 +506,7 @@ export default function SettingsPage() {
               </span>
               <input
                 type="checkbox"
-                checked={notifPrefs.push_bookings}
+                aria-label="Booking updates" checked={notifPrefs.push_bookings}
                 onChange={() => handleToggleNotif("push_bookings")}
                 className="w-5 h-5 accent-[#FF6B00]"
               />
@@ -551,7 +518,7 @@ export default function SettingsPage() {
               </span>
               <input
                 type="checkbox"
-                checked={notifPrefs.whatsapp_alerts}
+                aria-label="WhatsApp alerts" checked={notifPrefs.whatsapp_alerts}
                 onChange={() => handleToggleNotif("whatsapp_alerts")}
                 className="w-5 h-5 accent-[#FF6B00]"
               />
@@ -577,7 +544,7 @@ export default function SettingsPage() {
             style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
           >
             <span className="text-[11px] font-black uppercase text-gray-400 tracking-wider block">
-              Captain Controls & Pricing
+              {l("Captain Controls & Pricing","பணியாளர் அமைப்புகள் மற்றும் விலை")}
             </span>
 
             <div className="space-y-2">
@@ -606,7 +573,7 @@ export default function SettingsPage() {
                   <span className="text-[13px] font-black" style={{ color: "var(--text-1)" }}>
                     🕒 Working Hours & Days
                   </span>
-                  <p className="text-[10px] text-gray-400">8:00 AM – 8:00 PM · Night radar active</p>
+                  <p className="text-[10px] text-gray-400">{availFrom} – {availTo} · {nightAvailable?l("Night availability on","இரவு வேலை உள்ளது"):l("Night availability off","இரவு வேலை இல்லை")}</p>
                 </div>
                 <span className="text-gray-400 font-bold">→</span>
               </button>
@@ -621,7 +588,7 @@ export default function SettingsPage() {
                   <span className="text-[13px] font-black" style={{ color: "var(--text-1)" }}>
                     💳 Payout UPI ID ({upiId})
                   </span>
-                  <p className="text-[10px] text-gray-400">Direct wallet payout settlement</p>
+                  <p className="text-[10px] text-gray-400">{l("Saved UPI details","சேமித்த UPI விவரங்கள்")}</p>
                 </div>
                 <span className="text-gray-400 font-bold">Change</span>
               </button>
@@ -637,7 +604,7 @@ export default function SettingsPage() {
           style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
         >
           <span className="text-[11px] font-black uppercase text-gray-400 tracking-wider block">
-            Privacy & Data (DPDP Act 2023)
+            {l("Privacy & Data (DPDP Act 2023)","தனியுரிமை மற்றும் தரவு")}
           </span>
 
           <div className="space-y-2">
@@ -661,7 +628,7 @@ export default function SettingsPage() {
               onClick={() => setShowDeleteModal(true)}
               className="w-full py-3 rounded-[14px] text-[12px] font-bold text-red-500 bg-red-500/10 border border-red-500/20 active:scale-95"
             >
-              Delete Account
+              {l("Delete Account","கணக்கை நீக்கு")}
             </button>
           </div>
         </div>
@@ -674,7 +641,7 @@ export default function SettingsPage() {
           style={{ background: "var(--bg-card)", borderColor: "var(--border-2)" }}
         >
           <span className="text-[11px] font-black uppercase text-gray-400 tracking-wider block">
-            Support & Help
+            {l("Support & Help","ஆதரவு மற்றும் உதவி")}
           </span>
 
           <div className="grid grid-cols-2 gap-2 text-[12px] font-bold">
@@ -683,7 +650,7 @@ export default function SettingsPage() {
               className="p-3 rounded-[14px] border text-center active:scale-95"
               style={{ background: "var(--bg-surface)", borderColor: "var(--border-2)", color: "var(--text-1)" }}
             >
-              📚 Help Center
+              {l("Help center","உதவி மையம்")}
             </Link>
 
 
@@ -694,10 +661,11 @@ export default function SettingsPage() {
               className="p-3 rounded-[14px] border text-center active:scale-95"
               style={{ background: "var(--bg-surface)", borderColor: "var(--border-2)", color: "var(--text-1)" }}
             >
-              🐛 Report a Bug
+              {l("Report a bug","பிழையை தெரிவிக்கவும்")}
             </button>
           </div>
         </div>
+        <button className="khistory-secondary w-full" disabled={signingOut} onClick={handleLogout}>{signingOut?l("Signing out…","வெளியேறுகிறது…"):l("Sign out","வெளியேறு")}</button>
       </div>
 
       {/* ══════════════════════════════

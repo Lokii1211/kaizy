@@ -1,47 +1,31 @@
 "use client";
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
 
-// ============================================================
-// Kaizy — THEME STORE (Dark/Light with system detection)
-// Inspired by: Rapido + Uber dark mode toggle
-// ============================================================
-
 type Theme = "dark" | "light";
-interface ThemeCtx { theme: Theme; toggle: () => void; isDark: boolean; }
-
-const ThemeContext = createContext<ThemeCtx>({ theme: "light", toggle: () => {}, isDark: false });
-
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("light");
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("ks-theme-v2") as Theme | null;
-      if (saved === "dark" || saved === "light") {
-        setTheme(saved);
-      } else {
-        localStorage.removeItem("ks-theme");
-        localStorage.setItem("ks-theme-v2", "light");
-      }
-    } catch {}
-  }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove("dark", "light");
-    root.classList.add(theme);
-    try {
-      localStorage.setItem("ks-theme-v2", theme);
-    } catch {}
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#090909" : "#FFFFFF");
-  }, [theme]);
-
-  const toggle = () => setTheme(prev => prev === "dark" ? "light" : "dark");
-  return (
-    <ThemeContext.Provider value={{ theme, toggle, isDark: theme === "dark" }}>
-      {children}
-    </ThemeContext.Provider>
-  );
+type ThemePreference=Theme|"system";
+interface ThemeCtx {theme:Theme;preference:ThemePreference;setPreference:(p:ThemePreference)=>void;toggle:()=>void;isDark:boolean}
+const ThemeContext=createContext<ThemeCtx>({theme:"light",preference:"light",setPreference:()=>{},toggle:()=>{},isDark:false});
+export function ThemeProvider({children}:{children:ReactNode}){
+ const [preference,setPreference]=useState<ThemePreference>("light");
+ const [systemDark,setSystemDark]=useState(false);
+ const [ready,setReady]=useState(false);
+ useEffect(()=>{
+   const mq=window.matchMedia("(prefers-color-scheme: dark)");
+   setSystemDark(mq.matches);
+   const sync=(e:MediaQueryListEvent)=>setSystemDark(e.matches);
+   mq.addEventListener("change",sync);
+   try{const saved=localStorage.getItem("ks-theme-v2");if(saved==="light"||saved==="dark"||saved==="system")setPreference(saved);}catch{}
+   setReady(true);
+   return ()=>mq.removeEventListener("change",sync);
+ },[]);
+ const theme:Theme=preference==="system"?(systemDark?"dark":"light"):preference;
+ useEffect(()=>{
+   if(!ready)return;
+   const root=document.documentElement;root.classList.remove("light","dark");root.classList.add(theme);
+   try{localStorage.setItem("ks-theme-v2",preference);}catch{}
+   document.querySelector('meta[name="theme-color"]')?.setAttribute("content",theme==="dark"?"#090909":"#092e25");
+ },[theme,preference,ready]);
+ const toggle=()=>setPreference(theme==="dark"?"light":"dark");
+ return <ThemeContext.Provider value={{theme,preference,setPreference,toggle,isDark:theme==="dark"}}>{children}</ThemeContext.Provider>;
 }
-
-export const useTheme = () => useContext(ThemeContext);
+export const useTheme=()=>useContext(ThemeContext);
