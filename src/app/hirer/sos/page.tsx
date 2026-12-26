@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import {useI18n} from "@/components/I18nProvider";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
 
@@ -29,6 +30,8 @@ const EMERGENCY_CATEGORIES: EmergencyCategory[] = [
 ];
 
 export default function HirerSosPage() {
+  const {locale}=useI18n();
+  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const router = useRouter();
   const { isDark } = useTheme();
   const { user } = useAuth();
@@ -161,8 +164,8 @@ export default function HirerSosPage() {
 
   return (
     <div
-      className="min-h-screen flex flex-col justify-between px-5 pt-8 pb-8 relative"
-      style={{ background: isDark ? "var(--bg-app)" : "#FFFFFF" }}
+      className="kaizy-workspace min-h-screen flex flex-col justify-between px-5 pt-8 pb-24 relative"
+      style={{ background: "var(--bg-app)" }}
     >
       <div>
         {/* ── Top Bar ── */}
@@ -189,10 +192,10 @@ export default function HirerSosPage() {
               className="text-[24px] font-black tracking-tight"
               style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}
             >
-              Emergency Assistance
+              {l("Urgent repair help","அவசர பழுதுபார்ப்பு உதவி")}
             </h1>
             <p className="text-[12px] font-semibold text-red-500">
-              Immediate dispatch to verified nearby captains
+              {l("Request help from available nearby workers","அருகில் உள்ள பணியாளர்களிடம் உதவி கோருங்கள்")}
             </p>
           </div>
         </div>
@@ -205,10 +208,10 @@ export default function HirerSosPage() {
             borderColor: gpsError ? "rgba(239,68,68,0.3)" : "var(--border-2)",
           }}
         >
-          <div className="w-3 h-3 rounded-full bg-green-500 online-dot shrink-0" />
+          <div className="w-3 h-3 rounded-full shrink-0" style={{background:lat!==null&&lng!==null?"var(--success)":"var(--warning)"}} />
           <div className="flex-1 min-w-0">
             <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">
-              Your Incident Location
+              {l("Service location","சேவை இடம்")}
             </p>
             {gpsError ? (
               <p role="alert">Enable location access and retry GPS to find nearby captains.</p>
@@ -231,7 +234,7 @@ export default function HirerSosPage() {
 
         {/* ── 2×3 Problem Type Grid with Real ETAs ── */}
         <p className="text-[11px] font-black uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-          Select Emergency Incident:
+          {l("Choose the problem","பிரச்சனையைத் தேர்வு செய்க")}
         </p>
 
         <div className="grid grid-cols-2 gap-3 mb-6">
@@ -260,7 +263,7 @@ export default function HirerSosPage() {
                 </div>
                 <div>
                   <p className="text-[13px] font-black leading-snug" style={{ color: "var(--text-1)" }}>
-                    {cat.name}
+                    {locale==="ta"?({"power_failure":"மின் கோளாறு","pipe_burst":"குழாய் உடைப்பு","vehicle_breakdown":"வாகனப் பழுது","tyre_puncture":"டயர் பஞ்சர்","ac_emergency":"ஏசி கோளாறு","lock_broken":"பூட்டுப் பிரச்சனை"} as Record<string,string>)[cat.key]:cat.name}
                   </p>
                 </div>
               </button>

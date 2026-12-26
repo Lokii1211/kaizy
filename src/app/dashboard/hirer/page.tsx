@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import {useI18n} from "@/components/I18nProvider";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
@@ -44,6 +45,8 @@ const statusConfig: Record<string, { label: string; color: string; pulse: boolea
 };
 
 export default function HirerDashboard() {
+  const {locale}=useI18n();
+  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const router = useRouter();
   const { isDark, toggle } = useTheme();
   const { user, userType } = useAuth();
@@ -109,7 +112,7 @@ export default function HirerDashboard() {
 
   return (
     <PullToRefresh onRefresh={loadDashboardData}>
-      <div className="min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
+      <div className="kaizy-workspace min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
 
         {/* ══════════════════════════════
             HEADER
@@ -117,7 +120,7 @@ export default function HirerDashboard() {
         <div className="px-5 pt-6 pb-4">
           <div className="flex justify-between items-center mb-0.5">
             <div>
-              <p className="text-[11px] font-semibold" style={{ color: "var(--text-3)" }}>{greeting} 👋</p>
+              <p className="text-[11px] font-semibold" style={{ color: "var(--text-3)" }}>{locale==="ta"?l("Welcome","வணக்கம்"):greeting}</p>
               <h1 className="text-[24px] font-black tracking-tight leading-tight"
                   style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
                 {userName}
@@ -145,7 +148,7 @@ export default function HirerDashboard() {
             <span className="text-[11px] font-semibold" style={{ color: "var(--text-3)" }}>{locationLabel}</span>
             <span className="text-[11px]" style={{ color: "var(--text-3)" }}>·</span>
             <span className="text-[11px] font-bold" style={{ color: "var(--success)" }}>
-              {onlineCount > 0 ? `${onlineCount} workers online` : "Loading..."}
+              {loading?l("Loading…","ஏற்றுகிறது…"):l(`${onlineCount} workers online`,`${onlineCount} பேர் ஆன்லைனில்`)}
             </span>
           </div>
         </div>
@@ -155,7 +158,7 @@ export default function HirerDashboard() {
         ══════════════════════════════ */}
         <div className="px-5 mb-5">
           <div
-            className="rounded-[24px] p-5 overflow-hidden relative"
+            className="kwork-hero rounded-[24px] p-5 overflow-hidden relative"
             style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}
           >
             {/* Decorative circle */}
@@ -164,7 +167,7 @@ export default function HirerDashboard() {
 
             <div className="relative flex items-end justify-between">
               <div>
-                <p className="text-[10px] font-bold text-white/60 uppercase tracking-widest mb-1">Nearest Worker</p>
+                <p className="text-[10px] font-bold text-white/60 uppercase tracking-widest mb-1">{l("Nearest worker · estimated arrival","அருகிலுள்ள பணியாளர் · மதிப்பிடப்பட்ட நேரம்")}</p>
                 <div className="flex items-baseline gap-2">
                   <span className="text-[52px] font-black text-white leading-none"
                         style={{ fontFamily: "'JetBrains Mono', monospace" }}>
@@ -174,19 +177,20 @@ export default function HirerDashboard() {
                     <span className="text-[18px] font-bold text-white/70 mb-1">min</span>
                   )}
                 </div>
-                <p className="text-[12px] font-medium text-white/65 mt-0.5">away from you right now</p>
+                <p className="text-[12px] font-medium text-white/65 mt-0.5">{nearestEta===null?l("Enable location to check availability","இருப்பிடத்தை இயக்கவும்"):l("Estimated travel time","மதிப்பிடப்பட்ட பயண நேரம்")}</p>
               </div>
 
               <div className="flex flex-col items-end gap-2 mb-1">
                 <Link href="/booking"
                       className="rounded-[14px] px-5 py-3 text-[12px] font-black active:scale-95 transition-transform"
                       style={{ background: "rgba(255,255,255,0.2)", color: "#fff", backdropFilter: "blur(8px)", border: "1px solid rgba(255,255,255,0.25)" }}>
-                  Book Now →
+                  {l("Book now →","இப்போது பதிவு →")}
                 </Link>
+                <Link href="/booking?mode=scheduled" className="kwork-secondary">{l("Schedule for later","பின்னர் முன்பதிவு")}</Link>
                 <Link href="/emergency"
                       className="rounded-[12px] px-4 py-2 text-[10px] font-bold active:scale-95 transition-transform"
                       style={{ background: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.85)" }}>
-                  🆘 SOS Help
+                  {l("SOS help","அவசர உதவி")}
                 </Link>
               </div>
             </div>
@@ -199,15 +203,15 @@ export default function HirerDashboard() {
         <div className="px-5 mb-5">
           <div className="flex items-center justify-between mb-3">
             <p className="text-[13px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-              What do you need?
+              {l("What do you need?","என்ன சேவை வேண்டும்?")}
             </p>
             <Link href="/search" className="text-[11px] font-bold" style={{ color: "var(--brand)" }}>
-              See all →
+              {l("See all →","அனைத்தும் →")}
             </Link>
           </div>
 
           {/* 4-col grid */}
-          <div className="grid grid-cols-4 gap-2.5">
+          <div className="kwork-services grid grid-cols-4 gap-2.5">
             {services.map(s => (
               <Link key={s.key} href={`/booking?trade=${s.key}`}
                     className="flex flex-col items-center gap-1.5 rounded-[18px] py-3 px-1 active:scale-95 transition-transform relative"
@@ -219,12 +223,12 @@ export default function HirerDashboard() {
                   </div>
                 )}
                 <div className="w-11 h-11 rounded-[14px] flex items-center justify-center text-[20px]"
-                     style={{ background: `${s.color}15` }}>
+                     style={{ background: "var(--kaizy-service-tint)" }}>
                   {s.icon}
                 </div>
                 <span className="text-[9px] font-bold text-center leading-tight"
                       style={{ color: "var(--text-2)" }}>
-                  {s.label}
+                  {locale==="ta"?({electrician:"எலக்ட்ரீஷியன்",plumber:"பிளம்பர்",mechanic:"மெக்கானிக்",ac_repair:"ஏசி பழுது",carpenter:"தச்சர்",painter:"பெயிண்டர்",mason:"கொத்தனார்",puncture:"பஞ்சர்"} as Record<string,string>)[s.key]:s.label}
                 </span>
               </Link>
             ))}
@@ -239,7 +243,7 @@ export default function HirerDashboard() {
             <div className="flex items-center gap-2 mb-3">
               <div className="w-2 h-2 rounded-full online-dot" style={{ background: "var(--brand)" }} />
               <p className="text-[13px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-                Active Bookings
+                {l("Active bookings","நடப்பில் உள்ள பதிவுகள்")}
               </p>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full ml-auto"
                     style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>

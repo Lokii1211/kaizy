@@ -3,6 +3,7 @@ import {subscribeToPush} from "@/lib/push";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import {useI18n} from "@/components/I18nProvider";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
@@ -57,6 +58,8 @@ interface NearbyJob {
 }
 
 export default function WorkerDashboardPage() {
+  const {locale}=useI18n();
+  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const { isDark, toggle } = useTheme();
   const { user: authUser, userType } = useAuth();
   const router = useRouter();
@@ -358,7 +361,7 @@ export default function WorkerDashboardPage() {
   if (userType === "hirer") return <LoadingShell />;
 
   return (
-    <div className="min-h-screen pb-28 select-none" style={{ background: "var(--bg-app)" }}>
+    <div className="kaizy-workspace min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
       {/* ═══ TOAST BANNER NOTIFICATION ═══ */}
       {toastMsg && (
         <div
@@ -503,11 +506,12 @@ export default function WorkerDashboardPage() {
         {/* ══ 1. ONLINE TOGGLE BUTTON (Captures Live GPS) ══ */}
         <button
           onClick={toggleOnline}
+          aria-pressed={isOnline}
           disabled={toggling}
           className="w-full rounded-[22px] p-5 active:scale-[0.98] transition-all shadow-xl"
           style={{
             background: isOnline
-              ? "linear-gradient(135deg, #10B981, #059669)"
+              ? "var(--gradient-cta)"
               : "var(--bg-card)",
             border: isOnline ? "none" : "1.5px solid var(--border-2)",
           }}
@@ -538,18 +542,18 @@ export default function WorkerDashboardPage() {
                   }}
                 >
                   {toggling
-                    ? "Updating GPS..."
+                    ? l("Updating GPS…","இருப்பிடம் புதுப்பிக்கிறது…")
                     : isOnline
-                    ? "You're Online"
-                    : "You're Offline"}
+                    ? l("You are online","ஆன்லைனில் உள்ளீர்கள்")
+                    : l("You are offline","ஆஃப்லைனில் உள்ளீர்கள்")}
                 </p>
                 <p
                   className="text-[11px] font-medium mt-0.5"
                   style={{ color: isOnline ? "rgba(255,255,255,0.8)" : "var(--text-3)" }}
                 >
                   {isOnline
-                    ? "Dispatch radar active · GPS locked"
-                    : "Tap to enable live GPS dispatch"}
+                    ? l("Receiving nearby job requests","அருகிலுள்ள வேலை கோரிக்கைகள் வரும்")
+                    : l("Go online to receive requests","கோரிக்கைகளைப் பெற ஆன்லைனில் செல்லவும்")}
                 </p>
               </div>
             </div>
@@ -647,7 +651,7 @@ export default function WorkerDashboardPage() {
       </div>
 
       <section className="mx-5 mb-6 p-5 rounded-2xl" style={{background:"var(--bg-card)"}} aria-live="polite">
-        <h2 className="font-bold">Job requests</h2>
+        <h2 className="font-bold">{l("Job requests","வேலை கோரிக்கைகள்")}</h2>
         {isOnline && <div className="my-3">
           <button className="rounded-xl py-3 px-4 font-bold bg-orange-500 text-black" onClick={async()=>{
             setPushStatus("Checking notifications…");

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
+import {useI18n} from "@/components/I18nProvider";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useBooking, type NearbyWorker } from "@/stores/BookingStore";
@@ -29,6 +30,8 @@ const tradeProblems: Record<string, string[]> = {
 };
 
 function BookingContent() {
+  const {locale}=useI18n();
+  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const {} = useTheme();
   const { userType } = useAuth();
   const router = useRouter();
@@ -160,21 +163,21 @@ function BookingContent() {
   })).filter(s=>Date.parse(s.value)>Date.now());
   if (state.status === "idle") {
     return (
-      <div className="min-h-screen pb-20" style={{ background: "var(--bg-app)" }}>
+      <div className="kaizy-workspace min-h-screen pb-20" style={{ background: "var(--bg-app)" }}>
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-center gap-3 mb-5">
             <Link href="/" aria-label="Go back" className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
                   style={{ background: "var(--bg-surface)" }}>
               <span className="text-[14px]">←</span>
             </Link>
-            <h1 className="text-[16px] font-black tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>Book a Worker</h1>
+            <h1 className="text-[16px] font-black tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>{l("Book a worker","பணியாளரை முன்பதிவு செய்க")}</h1>
           </div>
 
           {state.error && <p className="mb-4 text-sm" role="alert">{state.error}</p>}
           {searchParams.has("workerId") && <p className="mb-4 text-sm">Requesting the selected worker only. <a className="underline" href="/booking">Choose another worker</a></p>}
           {/* ═══ DUAL-TRACK MODE SELECTOR ═══ */}
           <div className="grid grid-cols-2 gap-2.5 mb-5">
-            <button onClick={() => setBookingMode("instant")}
+            <button onClick={() => setBookingMode("instant")} aria-pressed={bookingMode==="instant"}
                     className="rounded-[18px] p-4 text-left active:scale-[0.96] transition-all"
                     style={{
                       background: bookingMode === "instant" ? "var(--gradient-cta)" : "var(--bg-card)",
@@ -182,13 +185,13 @@ function BookingContent() {
                     }}>
               <span className="text-[28px] block mb-2">⚡</span>
               <p className="text-[13px] font-black" style={{ color: bookingMode === "instant" ? "#fff" : "var(--text-1)" }}>
-                FastBook
+                {l("Book now","இப்போது பதிவு")}
               </p>
               <p className="text-[9px] font-medium mt-0.5" style={{ color: bookingMode === "instant" ? "rgba(255,255,255,0.7)" : "var(--text-3)" }}>
-                Instant match • Worker in 15-30 min
+                {l("Find available workers nearby","அருகிலுள்ள பணியாளர்களைத் தேடு")}
               </p>
             </button>
-            <button onClick={() => setBookingMode("scheduled")}
+            <button onClick={() => setBookingMode("scheduled")} aria-pressed={bookingMode==="scheduled"}
                     className="rounded-[18px] p-4 text-left active:scale-[0.96] transition-all"
                     style={{
                       background: bookingMode === "scheduled" ? "var(--bg-card)" : "var(--bg-card)",
@@ -196,10 +199,10 @@ function BookingContent() {
                     }}>
               <span className="text-[28px] block mb-2">📅</span>
               <p className="text-[13px] font-black" style={{ color: "var(--text-1)" }}>
-                Schedule
+                {l("Schedule","நேரம் தேர்வு")}
               </p>
               <p className="text-[9px] font-medium mt-0.5" style={{ color: "var(--text-3)" }}>
-                Book for later • Browse & choose worker
+                {l("Choose a later appointment","பின்னர் சேவை பெற நேரம் தேர்வு")}
               </p>
             </button>
           </div>
@@ -207,14 +210,14 @@ function BookingContent() {
           {/* Schedule Time Slots (only for scheduled mode) */}
           {bookingMode === "scheduled" && (
             <div className="mb-5">
-              <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>Select appointment time · IST</p>
-              <label className="block text-sm mb-3">Custom date and time (up to 7 days)
+              <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>{l("Appointment time · IST","சேவை நேரம் · இந்திய நேரம்")}</p>
+              <label className="block text-sm mb-3">{l("Date and time (up to 7 days)","தேதி மற்றும் நேரம் (7 நாட்கள் வரை)")}
                 <input className="block p-3 border rounded-xl w-full min-w-0" type="datetime-local"
                   min={localIST(Date.now()+60000)} max={localIST(Date.now()+604800000)}
                   value={Number.isFinite(Date.parse(scheduledTime))?localIST(Date.parse(scheduledTime)):""}
-                  onChange={e=>setScheduledTime(e.target.value?new Date(e.target.value+"+05:30").toISOString():"")} />
+                  onChange={e=>{const timestamp=Date.parse(e.target.value+"+05:30");setScheduledTime(Number.isFinite(timestamp)?new Date(timestamp).toISOString():"")}} />
               </label>
-              <p className="mb-3 text-sm" role="status">The worker must accept now. Service starts at the selected time.</p>
+              <p className="mb-3 text-sm" role="status">{l("The worker must accept now. Service starts at the selected time.","பணியாளர் இப்போது ஒப்புக்கொள்ள வேண்டும். தேர்ந்தெடுத்த நேரத்தில் சேவை தொடங்கும்.")}</p>
               <div className="grid grid-cols-2 gap-2">
                 {getTimeSlots().map(slot => (
                   <button key={slot.value} onClick={() => setScheduledTime(slot.value)}
@@ -232,7 +235,7 @@ function BookingContent() {
           )}
 
           {/* Trade selection */}
-          <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>Select Category</p>
+          <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-3)" }}>{l("Choose a service","சேவை தேர்வு")}</p>
           <div className="flex gap-2 overflow-x-auto no-scrollbar mb-5 pb-1">
             {Object.keys(tradeProblems).filter(t => t !== "All").map(trade => (
               <button key={trade} disabled={searchParams.has("workerId") && trade!==selectedTrade} onClick={() => { setSelectedTrade(trade); setSelectedProblem(""); }}

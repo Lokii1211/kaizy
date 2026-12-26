@@ -587,3 +587,17 @@ body, .theme-transition, .theme-transition * {
  .khero{animation:oor-in .32s ease-out}
  @keyframes oor-in{from{opacity:.6;transform:translateY(6px)}}
 }
+
+/* Shared Kaizy account and booking screens */
+:root,.light{--brand-tint:#e1f1db;--kaizy-service-tint:#dcf5bf;--gradient-hero:linear-gradient(135deg,#092e25,#12664c)}
+.dark{--brand-tint:#253d30;--kaizy-service-tint:#34523b;--bg-card:#1d2c26;--gradient-hero:linear-gradient(135deg,#092e25,#12664c)}
+.kaizy-workspace h1{font-family:inherit!important;font-size:clamp(1.35rem,4vw,1.8rem);letter-spacing:-.025em}
+.kaizy-workspace:lang(ta) h1{letter-spacing:normal;line-height:1.5}
+.kaizy-workspace button,.kaizy-workspace a[aria-label]{min-height:44px}
+.kaizy-workspace :is(button,a,input,select):focus-visible{outline:2px solid #65b43e;outline-offset:3px}
+.kwork-hero{background:#092e25!important;border-radius:24px;min-height:184px}
+.kwork-hero a:first-child{background:#b9f66b!important;color:#092e25!important}
+.kwork-secondary{color:white;font-weight:700;font-size:.75rem;text-decoration:underline;text-underline-offset:4px;padding:6px}
+.kwork-services>a{border:1px solid var(--border-1);box-shadow:none!important;min-height:88px}
+.kwork-services>a span{font-size:.75rem}
+@media(prefers-reduced-motion:reduce){.kaizy-workspace *{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

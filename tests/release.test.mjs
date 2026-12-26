@@ -161,6 +161,13 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   const workerId=table("worker_profiles")[0].id;
   const point={lat:11.01,lng:76.95,address:"Fixture only",trade:"plumber"};
   await customer("auth/profile",{...point,name:"QA customer"});
+  await customer("auth/me",{name:"QA updated",email:"qa-updated@example.invalid",company_name:"Fixture business"},200,"PATCH");
+  const ownProfile=(await customer("auth/me")).data;
+  assert.equal(ownProfile.name,"QA updated");
+  assert.equal(ownProfile.email,"qa-updated@example.invalid");
+  assert.equal(ownProfile.company_name,"Fixture business");
+  assert.notEqual((await worker("auth/me")).data.email,ownProfile.email);
+
   assert.equal(table("saved_locations")[0].latitude,point.lat);
   const registration={name:"QA worker",trade:"plumber",pricing:[{problem_type:"tap",price_min:300,price_max:400}]};
   await customer("auth/register-worker",registration,403);

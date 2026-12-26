@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import {useI18n} from "@/components/I18nProvider";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/stores/AuthStore";
 import { ProfileSkeleton } from "@/components/Skeletons";
@@ -16,6 +17,9 @@ interface UserData {
 }
 
 export default function HirerProfilePage() {
+  const {locale}=useI18n();
+  const router=useRouter();
+  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -24,32 +28,37 @@ export default function HirerProfilePage() {
   const [company, setCompany] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error,setError]=useState("");
 
   useEffect(() => {
-    fetch("/api/auth/me").then(r => r.json()).then(j => {
+    fetch("/api/auth/me").then(r=>{if(r.status===401){router.replace("/login");throw Error("Sign in");} if(!r.ok)throw Error("Unavailable");return r.json();}).then(j => {
       if (j.success && j.data) {
         setUser(j.data);
         setName(j.data.name || "");
         setEmail(j.data.email || "");
         setCompany(j.data.company_name || "");
       }
-    }).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+    }).catch(() => setError("Could not load your profile. Please retry.")).finally(() => setLoading(false));
+  }, [router]);
 
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
     try {
       // Update user profile
-      await fetch("/api/auth/me", {
+      const response=await fetch("/api/auth/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, company_name: company }),
       });
+      const result=await response.json();
+      if(!response.ok||!result.success) throw Error(result.error||"Save failed");
+      setUser({...user,name:name.trim(),email:email.trim(),company_name:company.trim()});
+      setError("");
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       setEditing(false);
-    } catch {} finally { setSaving(false); }
+    } catch {setError(l("Could not save your profile. Try again.","சுயவிவரத்தை சேமிக்க முடியவில்லை. மீண்டும் முயலவும்."));} finally { setSaving(false); }
   };
 
   const displayName = user?.name || user?.phone?.replace("+91", "") || "User";
@@ -59,8 +68,10 @@ export default function HirerProfilePage() {
     return <ProfileSkeleton />;
   }
 
+  if(!user)return <div className="kaizy-workspace p-6"><p role="alert">{error||l("Profile unavailable","சுயவிவரம் கிடைக்கவில்லை")}</p><button className="underline" onClick={()=>location.reload()}>{l("Retry","மீண்டும் முயலவும்")}</button></div>;
+
   return (
-    <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
+    <div className="kaizy-workspace min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
       {/* Header */}
       <div className="px-4 pt-4 pb-3">
         <div className="flex items-center gap-3 mb-4">
@@ -68,16 +79,17 @@ export default function HirerProfilePage() {
                 style={{ background: "var(--bg-card)", border: "1px solid var(--border-1)" }} aria-label="Go back">
             <span className="text-[14px]">←</span>
           </Link>
-          <h1 className="text-[16px] font-black" style={{ color: "var(--text-1)" }}>My Profile</h1>
+          <h1 className="text-[16px] font-black" style={{ color: "var(--text-1)" }}>{l("My profile","என் சுயவிவரம்")}</h1>
           <div className="flex-1" />
           {!editing && (
             <button onClick={() => setEditing(true)} className="text-[12px] font-bold" style={{ color: "var(--brand)" }}>
-              Edit
+              {l("Edit","திருத்து")}
             </button>
           )}
         </div>
       </div>
 
+      {error&&<p className="mx-4 mb-3 text-sm" role="alert">{error}</p>}
       {/* Success toast */}
       {saved && (
         <div className="fixed top-4 left-4 right-4 z-50 rounded-xl p-3 text-center text-[12px] font-bold text-white animate-slide-down"
@@ -93,7 +105,7 @@ export default function HirerProfilePage() {
         <h2 className="text-[18px] font-black" style={{ color: "var(--text-1)" }}>{displayName}</h2>
         <p className="text-[11px]" style={{ color: "var(--text-3)" }}>{user?.phone || ""}</p>
         <span className="inline-block mt-1 text-[9px] font-bold px-2 py-0.5 rounded-full"
-              style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>Customer</span>
+              style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>{user?.user_type==="worker"?l("Worker","பணியாளர்"):l("Customer","வாடிக்கையாளர்")}</span>
       </div>
 
       {/* Profile Fields */}
@@ -148,7 +160,7 @@ export default function HirerProfilePage() {
       {/* Save / Cancel buttons */}
       {editing && (
         <div className="px-4 mt-5 flex gap-2">
-          <button onClick={() => setEditing(false)}
+          <button onClick={() => {setEditing(false);setName(user?.name||"");setEmail(user?.email||"");setCompany(user?.company_name||"");setError("");}}
                   className="flex-1 rounded-xl py-3 text-[12px] font-bold active:scale-95"
                   style={{ background: "var(--bg-card)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
             Cancel
@@ -156,7 +168,7 @@ export default function HirerProfilePage() {
           <button onClick={handleSave} disabled={saving}
                   className="flex-[2] rounded-xl py-3 text-[13px] font-bold text-white active:scale-95"
                   style={{ background: "var(--brand)", opacity: saving ? 0.6 : 1 }}>
-            {saving ? "Saving..." : "💾 Save Changes"}
+            {saving ? l("Saving…","சேமிக்கிறது…") : l("Save changes","சேமிக்கவும்")}
           </button>
         </div>
       )}
@@ -169,7 +181,7 @@ export default function HirerProfilePage() {
             { icon: "📋", label: "My Bookings", href: "/my-bookings" },
             { icon: "❤️", label: "Saved Workers", href: "/saved-workers" },
             { icon: "🎁", label: "Refer & Earn", href: "/referral" },
-            { icon: "💬", label: "KaizyBot", href: "/kaizybot" },
+            { icon: "📍", label: l("Saved addresses","சேமித்த முகவரிகள்"), href: "/saved-addresses" },
           ].map(a => (
             <Link key={a.label} href={a.href}
                   className="rounded-xl p-3 flex items-center gap-2 active:scale-95"

@@ -51,6 +51,8 @@ export async function GET(req: NextRequest) {
         id: user.id,
         phone: user.phone,
         name: user.name,
+        email: user.email ?? null,
+        company_name: user.company_name ?? null,
         user_type: user.user_type,
         userType: user.user_type,
         profile_photo: user.profile_photo,
