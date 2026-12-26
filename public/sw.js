@@ -2,7 +2,7 @@
 // Kaizy Service Worker — Offline + Caching
 // v2: Better caching strategies for 100K+ DAU
 // ══════════════════════════════════════
-const CACHE_NAME = 'kaizy-v4';
+const CACHE_NAME = 'kaizy-v5';
 const OFFLINE_URL = '/offline.html';
 
 // Critical assets to precache on install
@@ -12,6 +12,7 @@ const PRECACHE = [
   '/icon-192.png',
   '/icon-512.png',
   '/manifest.json',
+  '/oor.svg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -35,7 +36,9 @@ self.addEventListener('fetch', event => {
   const {request} = event;
   const url = new URL(request.url);
   if(request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if(request.mode === 'navigate') {
+  if(PRECACHE.includes(url.pathname) && !url.search && request.mode !== 'navigate') {
+    event.respondWith(caches.match(request).then(hit=>hit || fetch(request)));
+  } else if(request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(()=>caches.match(OFFLINE_URL)));
   } else if(url.pathname.startsWith('/_next/static/')) {
     event.respondWith((async()=>{

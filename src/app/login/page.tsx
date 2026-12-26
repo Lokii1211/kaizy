@@ -129,7 +129,7 @@ function LoginContent() {
     <div className="min-h-screen flex flex-col" style={{ background: isDark ? "var(--bg-lowest)" : "#FFFFFF" }}>
       <div
         className="relative flex-shrink-0 overflow-hidden flex flex-col items-center justify-center px-6 pt-10 pb-8"
-        style={{ minHeight: "32vh", background: "linear-gradient(160deg, #FF6B00, #C84B00)" }}
+        style={{ minHeight: "32vh", background: "linear-gradient(160deg, #092e25, #18664c)" }}
       >
         <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full" style={{ background: "rgba(255,255,255,0.08)" }} />
         <div className="absolute -bottom-12 -left-12 w-44 h-44 rounded-full" style={{ background: "rgba(255,255,255,0.06)" }} />

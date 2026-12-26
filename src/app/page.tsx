@@ -335,7 +335,7 @@ function HirerHomePage() {
   const ta=locale==="ta";
   const label=(en:string,tamil:string)=>ta?tamil:en;
   const city=cities.find(c=>c.name===locationName);
-  return <div className="kaizy-home">
+  return <div className="kaizy-home" lang={ta?"ta":"en"}>
     <header className="flex items-center gap-3">
       <Link href="/" className="flex items-center gap-2 text-2xl font-black tracking-tight mr-auto"><img src="/kaizy-logo.png" width="38" height="38" alt="" className="rounded-xl"/>Kaizy</Link>
       <button onClick={()=>setLocale(ta?"en":"ta")} className="font-bold">{ta?"English":"தமிழ்"}</button>
@@ -355,7 +355,7 @@ function HirerHomePage() {
           <option value="">{label("Browse by city","நகரம் தேர்வு")}</option>
           {cities.map(c=><option key={c.name} value={c.name}>{ta?c.ta:c.name}</option>)}
         </select>
-        <button className="flex items-center justify-center gap-2 px-3 rounded-xl bg-orange-500 text-black font-bold" disabled={locating} onClick={locate}><Navigation size={17}/>{locating?"…":label("Use GPS","GPS பயன்படுத்து")}</button>
+        <button className="flex items-center justify-center gap-2 px-3 rounded-xl gps font-bold" disabled={locating} onClick={locate}><Navigation size={17}/>{locating?label("Locating…","தேடுகிறோம்…"):label("Use GPS","GPS பயன்படுத்து")}</button>
       </div>
       <p className="mt-3 text-sm" role="status">{gpsError?label("Location unavailable. Choose a city or allow GPS.","GPS கிடைக்கவில்லை. நகரம் தேர்வு செய்யவும்."):city?label("Distances from city centre. Confirm your address when booking.","நகர மையத்திலிருந்து தூரம். பதிவின்போது முகவரியை உறுதி செய்யவும்."):location?label("Using your current location","உங்கள் தற்போதைய இடம்"):label("Choose a city or use GPS anywhere in Tamil Nadu.","நகரம் தேர்வு செய்யவும் அல்லது GPS பயன்படுத்தவும்.")}</p>
     </section>

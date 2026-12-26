@@ -11,7 +11,7 @@ import React from "react";
 export default function LoadingShell() {
   return (
     <div
-      className="min-h-screen w-full flex flex-col justify-between p-5 pb-0 select-none animate-pulse"
+      className="min-h-screen w-full flex flex-col justify-between p-5 pb-0 select-none motion-safe:animate-pulse" role="status" aria-label="Loading Kaizy · ஏற்றுகிறது"
       style={{
         background: "var(--bg-app)",
         minHeight: "100vh",
