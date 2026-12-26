@@ -1,334 +1,83 @@
 "use client";
-
-import { useState, useEffect, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
+import {useState,useEffect,useRef} from "react";
+import {useRouter} from "next/navigation";
 import Link from "next/link";
 import {useI18n} from "@/components/I18nProvider";
-import { useTheme } from "@/stores/ThemeStore";
-import { useAuth } from "@/stores/AuthStore";
+import {useAuth} from "@/stores/AuthStore";
+import LoadingShell from "@/components/LoadingShell";
+import {ArrowLeft,MapPin,Siren,LocateFixed,Zap,Droplets,Car,KeyRound,Snowflake,CircleDot} from "lucide-react";
 
-// ============================================================
-// HIRER SOS — SCREEN 1: INSTANT EMERGENCY DISPATCH
-// Auto GPS detection · Real Trade ETAs · 2×3 Emergency Grid
-// ============================================================
-
-interface EmergencyCategory {
-  id: string;
-  key: string;
-  trade: string;
-  name: string;
-  icon: string;
-}
-
-const EMERGENCY_CATEGORIES: EmergencyCategory[] = [
-  { id: "1", key: "power_failure", trade: "electrician", name: "Power Failure", icon: "⚡" },
-  { id: "2", key: "pipe_burst", trade: "plumber", name: "Pipe Burst", icon: "💧" },
-  { id: "3", key: "vehicle_breakdown", trade: "mechanic", name: "Engine Stall / Towing", icon: "🚗" },
-  { id: "4", key: "tyre_puncture", trade: "mechanic", name: "Tyre Puncture", icon: "🛞" },
-  { id: "5", key: "ac_emergency", trade: "ac_repair", name: "AC Gas Leak / Dead AC", icon: "❄️" },
-  { id: "6", key: "lock_broken", trade: "locksmith", name: "Door Lockout", icon: "🔒" },
-];
-
-export default function HirerSosPage() {
-  const {locale}=useI18n();
-  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
-  const router = useRouter();
-  const { isDark } = useTheme();
-  const { user } = useAuth();
-
-  const [selectedCategory, setSelectedCategory] = useState<EmergencyCategory>(EMERGENCY_CATEGORIES[0]);
-  const [lat, setLat] = useState<number | null>(null);
-  const [lng, setLng] = useState<number | null>(null);
-  const [address, setAddress] = useState<string>("Detecting exact GPS location...");
-  const [gpsError, setGpsError] = useState(false);
-  const [tradeEtas, setTradeEtas] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(false);
-  const dispatching=useRef(false);
-  const [noWorkersModal, setNoWorkersModal] = useState(false);
-  const [dispatchError, setDispatchError] = useState("");
-
-  // ── 1. GPS DETECTION (ON MOUNT, ZERO USER ACTION) ──
-  const detectLocation = useCallback(() => {
-    setGpsError(false);
-    if (typeof window !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const latitude = pos.coords.latitude;
-          const longitude = pos.coords.longitude;
-          setAddress(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          setLat(latitude);
-          setLng(longitude);
-
-          // Reverse geocode
-          try {
-            const res = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=16`,
-              { headers: { "Accept-Language": "en", "User-Agent": "Kaizy-App/1.0" } }
-            );
-            const data = await res.json();
-            const addr =
-              data.display_name?.split(",").slice(0, 3).join(",") ||
-              `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-            setAddress(addr);
-          } catch {
-            setAddress(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          }
-        },
-        () => {
-          setGpsError(true);
-          setAddress("");
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    } else {
-      setGpsError(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    detectLocation();
-  }, [detectLocation]);
-
-  // ── 2. QUERY REAL ETAS FROM NEAREST WORKERS ──
-  useEffect(() => {
-    const fetchEtas = async () => {
-      if (lat === null || lng === null) return;
-      const currentLat = lat;
-      const currentLng = lng;
-
-      const etas: Record<string, number> = {};
-      try {
-        await Promise.all(
-          ["electrician", "plumber", "mechanic", "ac_repair", "locksmith"].map(async (trade) => {
-            const res = await fetch(
-              `/api/workers/nearby?trade=${trade}&lat=${currentLat}&lng=${currentLng}&radius=15&limit=1`
-            );
-            const json = await res.json();
-            if (json.success && json.data?.workers?.length > 0) {
-              etas[trade] = json.data.workers[0].eta || Math.ceil(json.data.workers[0].distance / 0.5);
-            }
-          })
-        );
-        setTradeEtas(etas);
-      } catch {
-        // Use defaults if query fails
-      }
-    };
-
-    fetchEtas();
-  }, [lat, lng]);
-
-  // ── 3. DISPATCH SOS ACTION ──
-  const handleFindHelpNow = async () => {
-    if (lat === null || lng === null || loading || dispatching.current) return;
-    setDispatchError("");
-    if (!address.trim()) {
-      setGpsError(true);
-      return;
-    }
-
-    dispatching.current=true;
-    setLoading(true);
-
-    try {
-      if ("vibrate" in navigator) navigator.vibrate([200, 100, 200]);
-
-      const res = await fetch("/api/dispatch/sos", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lat, lng, address,
-          problemType: selectedCategory.key,
-          trade: selectedCategory.trade,
-          hirerId: user?.id,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok && data.success) {
-        if (data.status === "no_workers") {
-          setNoWorkersModal(true);
-        } else {
-          router.push(`/hirer/sos/searching?jobId=${data.jobId}`);
-        }
-      } else {
-        setDispatchError(data.error || "Dispatch unavailable. Please try again.");
-      }
-    } catch {
-      setDispatchError("Could not confirm dispatch. Check your jobs before retrying.");
-    } finally {
-      dispatching.current=false;
-      setLoading(false);
-    }
-  };
-
-  const isButtonEnabled = lat !== null && lng !== null && !loading;
-
-  return (
-    <div
-      className="kaizy-workspace min-h-screen flex flex-col justify-between px-5 pt-8 pb-24 relative"
-      style={{ background: "var(--bg-app)" }}
-    >
-      <div>
-        {/* ── Top Bar ── */}
-        <div className="flex justify-between items-center mb-6">
-          <Link
-            href="/"
-            className="flex items-center gap-1.5 text-[13px] font-bold"
-            style={{ color: "var(--text-3)" }}
-          >
-            ← Back Home
-          </Link>
-          <span className="text-[11px] font-black px-3 py-1 rounded-full bg-red-500/10 text-red-500 border border-red-500/20">
-            EMERGENCY SOS
-          </span>
-        </div>
-
-        {/* ── Heading ── */}
-        <div className="flex items-center gap-3 mb-2">
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-[24px] bg-red-500 text-white shadow-lg shadow-red-500/30">
-            🆘
-          </div>
-          <div>
-            <h1
-              className="text-[24px] font-black tracking-tight"
-              style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}
-            >
-              {l("Urgent repair help","அவசர பழுதுபார்ப்பு உதவி")}
-            </h1>
-            <p className="text-[12px] font-semibold text-red-500">
-              {l("Request help from available nearby workers","அருகில் உள்ள பணியாளர்களிடம் உதவி கோருங்கள்")}
-            </p>
-          </div>
-        </div>
-
-        {/* ── GPS Address Banner ── */}
-        <div
-          className="rounded-[18px] p-3.5 mt-4 mb-6 border flex items-center gap-3"
-          style={{
-            background: gpsError ? "rgba(239,68,68,0.06)" : "var(--bg-surface)",
-            borderColor: gpsError ? "rgba(239,68,68,0.3)" : "var(--border-2)",
-          }}
-        >
-          <div className="w-3 h-3 rounded-full shrink-0" style={{background:lat!==null&&lng!==null?"var(--success)":"var(--warning)"}} />
-          <div className="flex-1 min-w-0">
-            <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">
-              {l("Service location","சேவை இடம்")}
-            </p>
-            {gpsError ? (
-              <p role="alert">Enable location access and retry GPS to find nearby captains.</p>
-            ) : (
-              <p className="text-[12px] font-extrabold truncate" style={{ color: "var(--text-1)" }}>
-                📍 {address || "Locating via GPS..."}
-              </p>
-            )}
-          </div>
-          {gpsError && (
-            <button
-              type="button"
-              onClick={detectLocation}
-              className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#FF6B00]/10 text-[#FF6B00] shrink-0"
-            >
-              Retry GPS
-            </button>
-          )}
-        </div>
-
-        {/* ── 2×3 Problem Type Grid with Real ETAs ── */}
-        <p className="text-[11px] font-black uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-          {l("Choose the problem","பிரச்சனையைத் தேர்வு செய்க")}
-        </p>
-
-        <div className="grid grid-cols-2 gap-3 mb-6">
-          {EMERGENCY_CATEGORIES.map((cat) => {
-            const isSelected = selectedCategory.key === cat.key;
-            const eta = tradeEtas[cat.trade];
-
-            return (
-              <button
-                key={cat.key}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className="rounded-[20px] p-4 text-left active:scale-[0.97] transition-all flex flex-col justify-between"
-                style={{
-                  height: 108,
-                  background: isSelected ? "rgba(239, 68, 68, 0.12)" : "var(--bg-surface)",
-                  border: `2px solid ${isSelected ? "#EF4444" : "transparent"}`,
-                  boxShadow: isSelected ? "0 0 0 4px rgba(239,68,68,0.12)" : "var(--shadow-sm)",
-                }}
-              >
-                <div className="flex justify-between items-start">
-                  <span className="text-[28px]">{cat.icon}</span>
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
-                    {eta ? `~${eta} min` : "ETA unavailable"}
-                  </span>
-                </div>
-                <div>
-                  <p className="text-[13px] font-black leading-snug" style={{ color: "var(--text-1)" }}>
-                    {locale==="ta"?({"power_failure":"மின் கோளாறு","pipe_burst":"குழாய் உடைப்பு","vehicle_breakdown":"வாகனப் பழுது","tyre_puncture":"டயர் பஞ்சர்","ac_emergency":"ஏசி கோளாறு","lock_broken":"பூட்டுப் பிரச்சனை"} as Record<string,string>)[cat.key]:cat.name}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* ── Bottom CTA ── */}
-      <div>
-        {dispatchError && <p role="alert" className="mb-3 text-sm font-bold text-red-500">{dispatchError}</p>}
-        <button
-          type="button"
-          onClick={handleFindHelpNow}
-          disabled={!isButtonEnabled}
-          className="w-full rounded-[18px] py-4 text-[16px] font-black text-white active:scale-[0.98] disabled:opacity-40 transition-all shadow-xl flex items-center justify-center gap-2"
-          style={{
-            background: "linear-gradient(135deg, #EF4444, #DC2626)",
-            boxShadow: "0 8px 28px rgba(239, 68, 68, 0.4)",
-          }}
-        >
-          {loading ? (
-            <>
-              <div className="w-5 h-5 border-2 rounded-full border-white border-t-transparent animate-spin" />
-              <span>Finding nearest captains...</span>
-            </>
-          ) : (
-            <>
-              <span>🚨</span>
-              <span>FIND HELP NOW →</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* ── No Workers Modal ── */}
-      {noWorkersModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/70 backdrop-blur-sm anim-fade">
-          <div
-            className="w-full max-w-sm rounded-[24px] p-6 text-center anim-spring"
-            style={{ background: isDark ? "var(--bg-card)" : "#FFFFFF" }}
-          >
-            <span className="text-[36px] block mb-2">🌙</span>
-            <h3 className="text-[16px] font-black" style={{ color: "var(--text-1)" }}>
-              No captains available right now
-            </h3>
-            <p className="text-[12px] font-medium text-gray-400 mt-1 mb-5">
-              No nearby match for {selectedCategory.name}. Please try again later.
-            </p>
-
-
-            <button
-              type="button"
-              onClick={() => setNoWorkersModal(false)}
-              className="w-full rounded-[16px] py-3 text-[12px] font-bold"
-              style={{ background: "var(--bg-surface)", color: "var(--text-1)" }}
-            >
-              Try different problem
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+const categories=[
+ {key:"power_failure",trade:"electrician",en:"Power failure",ta:"மின் கோளாறு",icon:Zap},
+ {key:"pipe_burst",trade:"plumber",en:"Pipe burst",ta:"குழாய் உடைப்பு",icon:Droplets},
+ {key:"vehicle_breakdown",trade:"mechanic",en:"Vehicle breakdown",ta:"வாகனப் பழுது",icon:Car},
+ {key:"tyre_puncture",trade:"mechanic",en:"Tyre puncture",ta:"டயர் பஞ்சர்",icon:CircleDot},
+ {key:"ac_emergency",trade:"ac_repair",en:"AC repair",ta:"ஏசி கோளாறு",icon:Snowflake},
+ {key:"lock_broken",trade:"locksmith",en:"Door lockout",ta:"பூட்டுப் பிரச்சனை",icon:KeyRound}
+] as const;
+type Position={lat:number;lng:number;accuracy:number};
+export default function HirerSosPage(){
+ const {locale}=useI18n(),l=(en:string,ta:string)=>locale==="ta"?ta:en;
+ const router=useRouter(),{user,loading:authLoading}=useAuth();
+ const [selected,setSelected]=useState<(typeof categories)[number]>(categories[0]);
+ const [position,setPosition]=useState<Position|null>(null),[address,setAddress]=useState("");
+ const [detecting,setDetecting]=useState(false),[gpsError,setGpsError]=useState(false);
+ const [estimate,setEstimate]=useState<number|null>(null),[availability,setAvailability]=useState<"idle"|"loading"|"none"|"ready"|"error">("idle");
+ const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+ const [saved,setSaved]=useState<string|null>(null),[checking,setChecking]=useState(true);
+ const submitting=useRef(false),gpsLock=useRef(false);
+ const storageKey=user?"kaizy_sos_request_"+user.id:"";
+ useEffect(()=>{
+  if(authLoading)return;
+  if(!user){router.replace("/login?redirect=%2Fhirer%2Fsos");return;}
+  if(user.user_type!=="hirer"){router.replace("/dashboard/worker");return;}
+  try{setSaved(localStorage.getItem(storageKey));}catch{}setChecking(false);
+ },[authLoading,user,storageKey,router]);
+ useEffect(()=>{
+  if(!position)return;
+  const controller=new AbortController();
+  setAvailability("loading");setEstimate(null);
+  fetch(`/api/workers/nearby?trade=${selected.trade}&lat=${position.lat.toFixed(2)}&lng=${position.lng.toFixed(2)}&radius=15&limit=1`,{signal:controller.signal,cache:"no-store"}).then(async r=>{
+   const j=await r.json();if(!r.ok||!j.success)throw Error();if(controller.signal.aborted)return;
+   const eta=j.data?.workers?.[0]?.eta;
+   if(typeof eta==="number"&&Number.isFinite(eta)&&eta>=0){setEstimate(eta);setAvailability("ready");}else setAvailability("none");
+  }).catch(()=>{if(!controller.signal.aborted)setAvailability("error");});
+  return()=>controller.abort();
+ },[position,selected.trade]);
+ function locate(){
+  if(gpsLock.current)return;gpsLock.current=true;setDetecting(true);setPosition(null);setGpsError(false);
+  const fail=()=>{gpsLock.current=false;setDetecting(false);setGpsError(true);};
+  if(!navigator.geolocation){fail();return;}
+  navigator.geolocation.getCurrentPosition(p=>{
+   gpsLock.current=false;setDetecting(false);
+   if(!Number.isFinite(p.coords.latitude)||!Number.isFinite(p.coords.longitude)){setGpsError(true);return;}
+   setPosition({lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy});
+  },fail,{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+ }
+ async function dispatch(){
+  if(!position||!address.trim()||!user||submitting.current)return;
+  submitting.current=true;setBusy(true);setError(false);
+  const requestId=saved||crypto.randomUUID();setSaved(requestId);try{localStorage.setItem(storageKey,requestId);}catch{}
+  try{
+   const res=await fetch("/api/dispatch/sos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({requestId,lat:position.lat,lng:position.lng,address:address.trim(),problemType:selected.key,trade:selected.trade}),signal:AbortSignal.timeout(20000)});
+   const result=await res.json();if(!res.ok||!result.success||!result.jobId)throw Error();
+   router.replace("/hirer/sos/searching?jobId="+encodeURIComponent(result.jobId));
+  }catch{setError(true);}
+  finally{submitting.current=false;setBusy(false);}
+ }
+ if(authLoading||checking||!user||user.user_type!=="hirer")return <LoadingShell/>;
+ return <section className="kaizy-workspace ksos p-4 sm:p-6 space-y-5" style={{color:"var(--text-1)"}}>
+  <Link href="/dashboard/hirer" className="flex min-h-11 items-center gap-2 font-bold"><ArrowLeft size={20}/>{l("Home","முகப்பு")}</Link>
+  <div className="ksos-head"><Siren size={35}/><div><h1>{l("Urgent repair help","அவசர பழுதுபார்ப்பு உதவி")}</h1><p>{l("Request help from available nearby workers.","அருகிலுள்ள பணியாளர்களிடம் உதவி கோருங்கள்.")}</p></div></div>
+  <aside className="khistory-notice"><p>{l("Kaizy SOS is for urgent repairs, not emergency services. For immediate danger, call 112.","Kaizy SOS அவசர பழுதுபார்ப்புக்கு மட்டும். உடனடி ஆபத்தில் 112 அழைக்கவும்.")}</p><a className="font-bold underline" href="tel:112">{l("Call 112","112 அழைக்கவும்")}</a></aside>
+  {saved&&<div className="khistory-card"><h2 className="font-bold">{l("Previous SOS request","முந்தைய SOS கோரிக்கை")}</h2><p className="text-sm">{l("Check the previous request before sending another one. Retries use the same request ID.","மற்றொரு கோரிக்கைக்கு முன் முந்தைய கோரிக்கையைச் சரிபார்க்கவும்.")}</p><Link href={"/hirer/sos/searching?jobId="+encodeURIComponent(saved)} className="khistory-primary">{l("Check request","கோரிக்கையை சரிபார்க்கவும்")}</Link></div>}
+  <article className="khistory-card"><h2 className="font-bold flex gap-2 items-center"><MapPin size={20}/>{l("Service location","சேவை இடம்")}</h2><button onClick={locate} disabled={detecting||busy} className="khistory-secondary"><LocateFixed size={19}/>{detecting?l("Getting GPS…","இருப்பிடம் தேடுகிறது…"):position?l("Refresh GPS","இருப்பிடத்தை புதுப்பி"):l("Use current location","தற்போதைய இருப்பிடம்")}</button>
+   {gpsError&&<p role="alert" className="text-sm">{l("Couldn't get GPS. Enable location permission and retry.","இருப்பிடம் கிடைக்கவில்லை. அனுமதியை இயக்கி முயலவும்.")}</p>}{position&&<p role="status" className="text-sm">{l("GPS captured","இருப்பிடம் பெறப்பட்டது")}{Number.isFinite(position.accuracy)?l(` · accuracy ±${Math.round(position.accuracy)} m`,` · துல்லியம் ±${Math.round(position.accuracy)} மீ`):""}</p>}
+   <label className="text-sm font-bold" htmlFor="sos-address">{l("Address / landmark","முகவரி / அடையாளம்")}</label><textarea id="sos-address" rows={2} maxLength={500} value={address} onChange={e=>setAddress(e.target.value)} placeholder={l("Street, building or nearby landmark","தெரு, கட்டிடம் அல்லது அருகிலுள்ள அடையாளம்")} disabled={busy} className="ksos-input"/>
+  </article>
+  <div><h2 className="font-bold mb-3">{l("Choose the problem","பிரச்சனையைத் தேர்வு செய்க")}</h2><div className="ksos-categories">{categories.map(cat=>{const Icon=cat.icon;return <button key={cat.key} aria-pressed={cat.key===selected.key} onClick={()=>setSelected(cat)} disabled={busy}><Icon size={25}/><span>{l(cat.en,cat.ta)}</span></button>})}</div></div>
+  {position&&<p role="status" className="text-sm">{availability==="loading"?l("Checking nearby availability…","அருகிலுள்ள பணியாளர்களை தேடுகிறது…"):availability==="ready"?l(`Estimated travel time around ${estimate} min · not guaranteed`,`மதிப்பிடப்பட்ட பயண நேரம் சுமார் ${estimate} நிமிடம்`):availability==="none"?l("No availability found yet. Dispatch can check again.","பணியாளர் கிடைக்கவில்லை. மீண்டும் தேடலாம்."):availability==="error"?l("Availability check unavailable.","கிடைக்கும் நிலை தெரியவில்லை."):""}</p>}
+  {error&&<div className="khistory-notice" role="alert">{l("Dispatch not confirmed. Check the request or retry with the same ID; no need to create another.","கோரிக்கை உறுதியாகவில்லை. அதே கோரிக்கையை சரிபார்க்கவும் அல்லது மீண்டும் முயலவும்.")}</div>}
+  <button className="ksos-dispatch" onClick={dispatch} disabled={!position||!address.trim()||busy}>{busy?l("Submitting request…","கோரிக்கை அனுப்புகிறது…"):saved?l("Retry same request","அதே கோரிக்கையை மீண்டும் அனுப்பு"):l("Find urgent repair help","அவசர உதவி தேடு")}</button>
+ </section>;
 }

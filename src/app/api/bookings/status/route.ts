@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
-import { dbUnavailableIfUnconfigured, dbErrorResponse } from '@/lib/api-errors';
+import { dbUnavailableIfUnconfigured, dbErrorResponse, serviceUnavailable } from '@/lib/api-errors';
 
 // ═══════════════════════════════════════
 // GET /api/bookings/status?id=<bookingId|latest>
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
 
     // Lookup by job_id (used by BookingStore polling)
     if (jobId) {
-      const { data } = await supabaseAdmin
+      const { data, error } = await supabaseAdmin
         .from('bookings')
         .select('id, status, worker_id, hirer_id, job_id, total_amount, otp, payment_status, created_at')
         .eq('job_id', jobId)
@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
         .limit(1)
         .single();
 
+      if (error && error.code !== 'PGRST116') return serviceUnavailable('Booking status temporarily unavailable');
       if (data) {
         const isHirer = jwtPayload.sub === data.hirer_id;
         if (!isHirer && jwtPayload.sub !== data.worker_id) {
@@ -46,11 +47,12 @@ export async function GET(req: NextRequest) {
 
       // No booking yet — 'searching' is only honest if the job exists
       // and belongs to the caller; otherwise 404/403, never a fake status.
-      const { data: job } = await supabaseAdmin
+      const { data: job, error: jobError } = await supabaseAdmin
         .from('jobs')
         .select('id, hirer_id, status, expires_at')
         .eq('id', jobId)
         .maybeSingle();
+      if (jobError) return serviceUnavailable("Search status temporarily unavailable");
       if (!job) {
         return NextResponse.json({ success: false, error: 'Job not found' }, { status: 404 });
       }
@@ -62,7 +64,7 @@ export async function GET(req: NextRequest) {
 
     // Specific booking by booking ID
     if (id && id !== 'latest') {
-      const { data } = await supabaseAdmin
+      const { data, error } = await supabaseAdmin
         .from('bookings')
         .select(`
           id, status, worker_id, hirer_id, job_id, total_amount, otp, payment_status, created_at,
@@ -71,6 +73,7 @@ export async function GET(req: NextRequest) {
         .eq('id', id)
         .single();
 
+      if (error && error.code !== 'PGRST116') return serviceUnavailable('Booking status temporarily unavailable');
       if (data) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const raw = data as any;

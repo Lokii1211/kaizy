@@ -33,7 +33,8 @@ export async function POST(req: NextRequest) {
       .eq("id", jobId)
       .single();
 
-    if (jobError || !job) {
+    if(jobError && jobError.code!=="PGRST116")return serviceUnavailable("Could not check search.");
+    if (!job) {
       return NextResponse.json({ success: false, error: "Job not found" }, { status: 404 });
     }
     if (job.hirer_id !== jwt.sub) {
@@ -42,17 +43,19 @@ export async function POST(req: NextRequest) {
 
     if (job.job_type!=="sos")return NextResponse.json({success:false,error:"Only SOS searches can expand"},{status:409});
     // 2. Fetch existing alerted worker IDs
-    const { data: existingAlerts } = await supabase
+    const { data: existingAlerts,error:existingError } = await supabase
       .from("job_alerts")
       .select("worker_id")
       .eq("job_id", jobId);
 
+    if(existingError)return serviceUnavailable("Could not check previous alerts.");
     const alreadyAlerted = new Set((existingAlerts || []).map(a => a.worker_id));
 
     // 3. Query wider radius (15km)
     if (job.latitude == null || job.longitude == null || job.status !== "searching") {
       return NextResponse.json({success:false,error:"No active search with a valid location"}, {status:409});
     }
+    if(!job.expires_at || Date.parse(job.expires_at)>Date.now())return NextResponse.json({success:false,error:"Wait for the current search to expire"},{status:409});
     const { data: widerWorkers, error: searchError } = await supabase.rpc("get_nearby_workers", {
       user_lat: Number(job.latitude),
       user_lng: Number(job.longitude),
@@ -60,8 +63,8 @@ export async function POST(req: NextRequest) {
       radius_km: 15,
     });
 
-    if (searchError) return serviceUnavailable("Nearby search is temporarily unavailable.");
-    const newCandidates = (widerWorkers || []).filter((w: { id: string }) => !alreadyAlerted.has(w.id));
+    if (searchError||!Array.isArray(widerWorkers)) return serviceUnavailable("Nearby search is temporarily unavailable.");
+    const newCandidates = Array.from(new Map((widerWorkers||[]).filter((w:{id:string;distance_km:number;is_online?:boolean})=>w?.id&&w.is_online!==false&&w.distance_km!=null&&Number.isFinite(Number(w.distance_km))&&Number(w.distance_km)>=0&&Number(w.distance_km)<=15&&!alreadyAlerted.has(w.id)).map(w=>[w.id,w])).values()) as {id:string;distance_km:number;starting_price?:number}[];
 
     if (newCandidates.length === 0) {
       return NextResponse.json({
@@ -84,15 +87,16 @@ export async function POST(req: NextRequest) {
       created_at: new Date().toISOString(),
     }));
 
+    // Claim the next search window only once, even with concurrent retries.
+    const {data:active,error:updateError}=await supabase.from("jobs").update({ expires_at: newExpiresAt }).eq("id",jobId).eq("status","searching").eq("expires_at",job.expires_at).select("id").maybeSingle();
+    if(updateError)return serviceUnavailable("Could not extend search.");
+    if(!active)return NextResponse.json({success:false,error:"Search has already changed"},{status:409});
     const { error: insertError } = await supabase.from("job_alerts").insert(newAlerts);
     if (insertError) {
       console.error("[dispatch/expand insert error]", insertError);
+      await supabase.from("jobs").update({expires_at:job.expires_at}).eq("id",jobId).eq("status","searching").eq("expires_at",newExpiresAt);
       return serviceUnavailable("Could not alert more workers. Please try again.");
     }
-
-    // Update job expires_at
-    const {data:active,error:updateError}=await supabase.from("jobs").update({ expires_at: newExpiresAt }).eq("id", jobId).eq("status","searching").select("id").maybeSingle();
-    if(!active||updateError)return NextResponse.json({success:false,error:"Search is no longer active"},{status:409});
     await Promise.allSettled(newAlerts.map((a:{worker_id:string})=>createNotification(a.worker_id,"JOB_ALERT","SOS · Nearby request","Open Kaizy to respond before the alert expires.",{jobId,url:"/dashboard/worker",emergency:true})));
 
     return NextResponse.json({

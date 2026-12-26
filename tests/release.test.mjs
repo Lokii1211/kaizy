@@ -233,3 +233,35 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
     await actor("auth/profile",{name:"Closed"},401);
   }
 });
+
+test("chat retries retain the same message and cannot replay another sender's ID",async()=>{
+ const id=crypto.randomUUID(),rows=[];let status="en_route",viewer="h",limit;
+ const db={from(name){
+   let filters=[],row;
+   const q={select(){return q},eq(k,v){filters.push([k,v]);return q},order(){return q},limit(n){limit=n;return q},insert(v){row=v;return q},
+     single(){if(name==="bookings")return {data:{hirer_id:"h",worker_id:"w",status}};if(rows.some(x=>x.id===row.id))return {error:{code:"23505"}};rows.push(row);return {data:row}},
+     maybeSingle(){return {data:rows.find(x=>filters.every(([k,v])=>x[k]===v))}},
+     then(resolve){resolve({data:rows.filter(x=>filters.every(([k,v])=>x[k]===v))})}};
+   return q;
+ }};
+ const {modules}=fixtures(db);modules["@/lib/auth"].getUserFromRequest=async()=>({sub:viewer});
+ const chat=load("app/api/chat/route",modules),body={bookingId:"b",content:"On the way",messageId:id};
+ assert.equal((await chat.POST(req(body))).status,200);
+ assert.equal((await chat.POST(req(body))).status,200);assert.equal(rows.length,1);
+ assert.equal((await chat.POST(req({...body,content:"Different"}))).status,409);
+ viewer="w";assert.equal((await chat.POST(req(body))).status,409);
+ viewer="outsider";assert.equal((await chat.POST(req(body))).status,403);
+ viewer="h";status="cancelled";assert.equal((await chat.POST(req({...body,messageId:crypto.randomUUID()}))).status,409);
+ const result=await chat.GET({url:"https://example.invalid/api/chat?booking_id=b&limit=99999",cookies:{}});
+ assert.equal(result.status,200);assert.equal((await result.json()).canSend,false);assert.equal(limit,200);assert.equal(rows.length,1);
+});
+
+test("SOS request replay is scoped to the customer and never creates a second alert",async()=>{
+ const id=crypto.randomUUID();let viewer="h",job={id,hirer_id:"h",job_type:"sos",status:"searching",expires_at:"2026-12-27T12:00:00Z"},writes=0;
+ const db={from(name){assert.equal(name,"jobs");return {select(){return this},eq(){return this},maybeSingle(){return {data:job}},insert(){writes++;throw Error("duplicate write")}}},rpc(){throw Error("duplicate search")}};
+ const {modules}=fixtures(db);modules["@/lib/auth"].getUserFromRequest=async()=>({sub:viewer,userType:"hirer"});
+ modules["@/lib/api-errors"].dbUnavailableIfUnconfigured=()=>null;
+ const dispatch=load("app/api/dispatch/sos/route",modules),body={lat:13,lng:80,address:"Fixture",problemType:"pipe_burst",requestId:id};
+ const replay=await dispatch.POST(req(body));assert.equal(replay.status,200);assert.equal((await replay.json()).reused,true);
+ viewer="other";assert.equal((await dispatch.POST(req(body))).status,409);assert.equal(writes,0);
+});

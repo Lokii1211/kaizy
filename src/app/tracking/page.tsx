@@ -1,629 +1,97 @@
 "use client";
-import { useState, useEffect, useRef, useCallback, Suspense } from "react";
+import {useState,useEffect,useRef,Suspense} from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useTheme } from "@/stores/ThemeStore";
-import { useAuth } from "@/stores/AuthStore";
-import { supabase } from "@/lib/supabase";
+import {useSearchParams,useRouter} from "next/navigation";
+import {useTheme} from "@/stores/ThemeStore";
+import {useAuth} from "@/stores/AuthStore";
+import {useI18n} from "@/components/I18nProvider";
+import {bookingDate,bookingStatusLabel,matchesBooking} from "@/lib/booking-view";
+import {tamilTrades} from "@/lib/browse";
+import {ArrowLeft,MapPin,Phone,MessageCircle,RefreshCw,CalendarDays,ShieldCheck} from "lucide-react";
 import dynamic from "next/dynamic";
 import LoadingShell from "@/components/LoadingShell";
-
-const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
-
-// ============================================================
-// LIVE TRACKING v13.0 — Kaizy Digital Artisan
-// Leaflet maps (free, no token) · Supabase Realtime location
-// Worker GPS → tracking_sessions → Realtime → Customer map
-// Full flow: en_route → arrived → OTP → working → done → pay
-// ============================================================
-
-interface TrackingData {
-  status: "waiting" | "accepted" | "cancelled" | "en_route" | "arrived" | "working" | "completed";
-  worker: { id: string; name: string; lat: number; lng: number; heading?: number; speed?: number };
-  destination: { lat: number; lng: number };
-  eta: number;
-  otp: string;
-  distanceKm: number;
+const LiveMap=dynamic(()=>import("@/components/LiveMap"),{ssr:false});
+type Point={lat:number;lng:number};
+type Booking={id:string;status:string;worker_id:string|null;worker_name:string|null;worker_phone:string|null;scheduled_for:string|null;total_amount:number;payment_status:string;otp?:string;quote_approved_at?:string;worker_quote?:number;parts_cost?:number;worker_diagnosis?:string;quoted_amount?:number;job?:{latitude:number;longitude:number;address:string;trade:string}};
+type Tracking={worker?:Point;destination?:Point;eta?:number;distanceKm?:number;updatedAt?:string};
+function point(lat:unknown,lng:unknown):Point|null{
+ if(lat==null||lng==null)return null;
+ const a=Number(lat),b=Number(lng);return Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a)<=90&&Math.abs(b)<=180?{lat:a,lng:b}:null;
 }
-
-interface QuoteData {
-  diagnosis: string;
-  amount: number;
-  partsCost: number;
-  complexity: string;
-}
-
-interface ChatMessage {
-  id: string;
-  sender_id: string;
-  content: string;
-  created_at: string;
-  sender_type?: string;
-}
-
-interface WorkerInfo {
-  name: string;
-  trade: string;
-  rating: number;
-  initials: string;
-  kaizyScore: number;
-  tradeIcon: string;
-}
-
-const tradeIcons: Record<string, string> = {
-  electrician: "⚡", plumber: "🔧", mechanic: "🚗",
-  ac_repair: "❄️", carpenter: "🪚", painter: "🎨", mason: "⚒️",
-};
-
-const statusConfig = {
-  waiting:{label:"Checking booking",color:"var(--text-2)",icon:"…"},
-  accepted:{label:"Accepted · awaiting departure",color:"var(--info)",icon:"✓"},
-  cancelled:{label:"Cancelled",color:"var(--text-2)",icon:"×"},
-  en_route: { label: "Worker on the way", color: "var(--info)", icon: "🚗" },
-  arrived:  { label: "Worker has arrived!", color: "var(--warning)", icon: "📍" },
-  working:  { label: "Job in progress", color: "var(--brand)", icon: "🔧" },
-  completed:{ label: "Job completed!", color: "var(--success)", icon: "✅" },
-};
-
-function TrackingContent() {
-  const searchParams = useSearchParams();
-  const bookingId = searchParams.get("bookingId") || searchParams.get("id");
-  const router = useRouter();
-  const { isDark } = useTheme();
-  const { user } = useAuth();
-
-  const [scheduled,setScheduled]=useState("");
-  const [tracking, setTracking] = useState<TrackingData | null>(null);
-  const [worker, setWorker] = useState<WorkerInfo | null>(null);
-  const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [showChat, setShowChat] = useState(false);
-  const [showPayment, setShowPayment] = useState(false);
-  const [eta, setEta] = useState(0);
-  const [status, setStatus] = useState<TrackingData["status"]>("waiting");
-  const [loading, setLoading] = useState(true);
-  const [bookingAmount, setBookingAmount] = useState(0);
-  const [workerPhone,setWorkerPhone]=useState("");
-  const [quoteData, setQuoteData] = useState<QuoteData | null>(null);
-  const [bookingStatusExt, setBookingStatusExt] = useState<string>("");
-  const [quoteProcessing, setQuoteProcessing] = useState(false);
-  const chatRef = useRef<HTMLDivElement>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
-
-  // Load from sessionStorage fallback
-  useEffect(() => {
-    try {
-      const loc = sessionStorage.getItem("kaizy_booking_location") || sessionStorage.getItem("kaizy_verified_location");
-      if (loc) {
-        const p = JSON.parse(loc);
-        if (p.lat && p.lng) setUserPos({ lat: Number(p.lat), lng: Number(p.lng) });
-      }
-      const job = sessionStorage.getItem("kaizy_active_job");
-      if (job) {
-        const j = JSON.parse(job);
-        if (j.pricing?.grandTotal) setBookingAmount(j.pricing.grandTotal);
-      }
-      const w = sessionStorage.getItem("kaizy_booked_worker");
-      if (w) {
-        const wk = JSON.parse(w);
-        setWorker({
-          name: wk.name || "Worker",
-          trade: wk.trade || "technician",
-          rating: Number(wk.rating) || 4.5,
-          initials: (wk.name || "W").split(" ").map((s: string) => s[0]).join("").toUpperCase().slice(0, 2),
-          kaizyScore: Number(wk.kaizyScore) || 500,
-          tradeIcon: tradeIcons[wk.trade] || "🔧",
-        });
-      }
-    } catch { /* sessionStorage may be unavailable in SSR */ }
-  }, []);
-
-  // Fetch initial tracking state + booking quote status
-  const fetchTracking = useCallback(async () => {
-    if (!bookingId) return;
-    try {
-      const [trackRes, bookingRes] = await Promise.all([
-        fetch(`/api/tracking?bookingId=${bookingId}`),
-        fetch(`/api/bookings/status?id=${bookingId}`),
-      ]);
-      const [trackJson, bookingJson] = await Promise.all([trackRes.json(), bookingRes.json()]);
-
-      if (trackJson.success && trackJson.data) {
-        const d = trackJson.data;
-        setTracking(d);
-        setStatus(d.status);
-        setEta(d.eta || 0);
-        if (d.destination?.lat && d.destination?.lng) {
-          setUserPos({ lat: d.destination.lat, lng: d.destination.lng });
-        }
-        if (d.worker?.name) {
-          setWorker(prev => ({
-            name: d.worker.name,
-            trade: prev?.trade || "technician",
-            rating: prev?.rating || 0,
-            initials: d.worker.name.split(" ").map((s: string) => s[0]).join("").toUpperCase().slice(0, 2),
-            kaizyScore: prev?.kaizyScore || 0,
-            tradeIcon: prev?.tradeIcon || "🔧",
-          }));
-        }
-        if (d.status === "completed") setShowPayment(true);
-      }
-
-      // Check booking for quote status
-      if (bookingJson.success && bookingJson.data) {
-        const bk = bookingJson.data;
-        setScheduled(bk.scheduled_for || "");
-        setBookingStatusExt(bk.status || "");
-        setWorkerPhone(bk.worker_phone || "");
-        setBookingAmount(Number(bk.total_amount)||0);
-        if(bk.status!=="quote_sent")setQuoteData(null);
-        if (bk.job?.latitude!=null && bk.job?.longitude!=null) setUserPos({lat:Number(bk.job.latitude),lng:Number(bk.job.longitude)});
-        if(["accepted","en_route","arrived","cancelled","completed"].includes(bk.status)) setStatus(bk.status);
-        if(bk.status==="in_progress") setStatus("working");
-        if(bk.status==="completed")setShowPayment(!["captured","released","refunded"].includes(bk.payment_status));
-        if (bk.status === "quote_sent" && bk.worker_diagnosis) {
-          setQuoteData({
-            diagnosis: bk.worker_diagnosis,
-            amount: bk.total_quoted || bk.quoted_amount || 0,
-            partsCost: bk.parts_cost || 0,
-            complexity: bk.complexity_level || "medium",
-          });
-        }
-        // Clear quote when approved/rejected
-        if (bk.status === "in_progress" || bk.status === "quote_rejected") {
-          setQuoteData(null);
-        }
-      }
-    } catch {}
-    setLoading(false);
-  }, [bookingId]);
-
-  useEffect(() => { fetchTracking(); }, [fetchTracking]);
-
-  // Supabase Realtime: live worker location from tracking_sessions
-  useEffect(() => {
-    if (!bookingId || !supabase) return;
-
-    const channel = supabase
-      .channel(`tracking-${bookingId}`)
-      .on("postgres_changes", {
-        event: "UPDATE",
-        schema: "public",
-        table: "tracking_sessions",
-        filter: `booking_id=eq.${bookingId}`,
-      }, (payload) => {
-        const row = payload.new as {
-          worker_lat: number; worker_lng: number; eta_minutes: number;
-          status: string; dest_lat: number; dest_lng: number;
-        };
-        setTracking(prev => prev ? {
-          ...prev,
-          worker: { ...prev.worker, lat: row.worker_lat, lng: row.worker_lng },
-          eta: row.eta_minutes,
-          status: row.status as TrackingData["status"],
-        } : null);
-        setEta(row.eta_minutes);
-        setStatus(row.status as TrackingData["status"]);
-        if (row.dest_lat && row.dest_lng) setUserPos({ lat: row.dest_lat, lng: row.dest_lng });
-        if (row.status === "completed") setShowPayment(true);
-      })
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [bookingId]);
-
-  // ETA countdown
-  useEffect(() => {
-    if (status !== "en_route") return;
-    const t = setInterval(() => setEta(e => Math.max(0, e - 1)), 60000);
-    return () => clearInterval(t);
-  }, [status]);
-
-  // Fallback poll every 15s
-  useEffect(() => {
-    if (!bookingId) return;
-    pollRef.current = setInterval(fetchTracking, 6000);
-    return () => clearInterval(pollRef.current);
-  }, [bookingId, fetchTracking]);
-
-  // Fetch chat messages
-  const fetchMessages = useCallback(async () => {
-    if (!bookingId) return;
-    try {
-      const res = await fetch(`/api/chat?booking_id=${bookingId}&limit=50`);
-      const json = await res.json();
-      if (json.success && json.data) setMessages(json.data);
-    } catch {}
-  }, [bookingId]);
-
-  useEffect(()=>{
-    if(!showChat || !bookingId)return;
-    fetchMessages();
-    const timer=setInterval(fetchMessages,3000);
-    return ()=>clearInterval(timer);
-  },[showChat,bookingId,fetchMessages]);
-
-  // Realtime booking status — catch quote_sent from worker
-  useEffect(() => {
-    if (!bookingId || !supabase) return;
-    const ch = supabase.channel(`booking-status-${bookingId}`)
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "bookings", filter: `id=eq.${bookingId}` },
-        (p) => {
-          const row = p.new as { status: string; worker_diagnosis?: string; total_quoted?: number; quoted_amount?: number; parts_cost?: number; complexity_level?: string };
-          setBookingStatusExt(row.status);
-          if (row.status === "quote_sent" && row.worker_diagnosis) {
-            setQuoteData({
-              diagnosis: row.worker_diagnosis,
-              amount: row.total_quoted || row.quoted_amount || 0,
-              partsCost: row.parts_cost || 0,
-              complexity: row.complexity_level || "medium",
-            });
-          }
-          if (row.status === "in_progress" || row.status === "quote_rejected") setQuoteData(null);
-          if (row.status === "completed") setShowPayment(true);
-        }
-      )
-      .subscribe();
-    return () => { supabase.removeChannel(ch); };
-  }, [bookingId]);
-
-  // Auto-scroll chat
-  useEffect(() => {
-    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
-
-  const sendMessage = async (text: string) => {
-    const content = (text || chatInput).trim();
-    if (!content) return;
-    if(!content || !bookingId)return;
-    try {
-      const response=await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, bookingId, senderType: "hirer" }),
-      });
-      if(!response.ok || !(await response.json()).success) throw Error();
-      setChatInput("");fetchMessages();
-    } catch {alert("Message not sent. Please retry.");}
-  };
-
-  const handleQuoteAction = async (action: "approve" | "reject") => {
-    if (!bookingId || quoteProcessing) return;
-    setQuoteProcessing(true);
-    try {
-      const response=await fetch("/api/bookings/quote", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({bookingId,action,amount:quoteData?.amount}),
-      });
-      const reply=await response.json();
-      if(!response.ok || !reply.success) throw Error();
-      setQuoteData(null);
-      setBookingStatusExt(reply.data.status);
-      await fetchTracking();
-    } catch (e) {
-      alert("Quote update not confirmed. Check the current price and retry.");
-    }
-    setQuoteProcessing(false);
-  };
-
-  if (!bookingId) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6" style={{ background: "var(--bg-app)" }}>
-        <span className="text-[48px] mb-4">📍</span>
-        <h1 className="text-[20px] font-black mb-2" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>No Active Booking</h1>
-        <p className="text-[12px] text-center mb-6" style={{ color: "var(--text-3)" }}>Start a booking to track your worker in real time.</p>
-        <Link href="/booking" className="rounded-[16px] px-8 py-3.5 text-[13px] font-black text-white" style={{ background: "var(--gradient-cta)" }}>Book Now</Link>
-      </div>
-    );
+function TrackingView({id}:{id:string}){
+ const {locale}=useI18n(),l=(en:string,ta:string)=>locale==="ta"?ta:en;
+ const {isDark}=useTheme();
+ const [booking,setBooking]=useState<Booking|null>(null),[tracking,setTracking]=useState<Tracking|null>(null);
+ const [failed,setFailed]=useState(false),[gpsFailed,setGpsFailed]=useState(false),[denied,setDenied]=useState(false);
+ const [refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[actionError,setActionError]=useState(false);
+ const [clock,setClock]=useState(Date.now);
+ const actionLock=useRef(false);
+ useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),10000);return()=>clearInterval(timer);},[]);
+ useEffect(()=>{
+  const controller=new AbortController();let timer:ReturnType<typeof setTimeout>,running=false,failures=0;
+  async function poll(){
+   if(running||controller.signal.aborted)return;clearTimeout(timer);
+   if(!navigator.onLine){setFailed(true);return;}
+   running=true;
+   try{
+    const res=await fetch("/api/bookings/status?id="+encodeURIComponent(id),{signal:controller.signal,cache:"no-store"});
+    const json=await res.json();if(controller.signal.aborted)return;
+    if([401,403,404].includes(res.status)){setDenied(true);setBooking(null);setTracking(null);return;}
+    if(!res.ok||!json.success||json.data?.id!==id)throw Error();
+    const row=json.data as Booking;setBooking(row);setFailed(false);setDenied(false);failures=0;
+    if(row.status==="en_route"||row.status==="arrived"){
+     try{
+      const track=await fetch("/api/tracking?bookingId="+encodeURIComponent(id),{signal:controller.signal,cache:"no-store"});
+      const result=await track.json();
+      if(controller.signal.aborted)return;
+      if(!track.ok||!result.success||result.data?.worker?.id!==row.worker_id)throw Error();
+      setTracking(result.data);setGpsFailed(false);
+     }catch{if(!controller.signal.aborted){setTracking(null);setGpsFailed(true);}}
+    }else{setTracking(null);setGpsFailed(false);}
+   }catch{if(!controller.signal.aborted){setFailed(true);failures++;}}
+   finally{running=false;if(!controller.signal.aborted)timer=setTimeout(poll,document.hidden?30000:Math.min(30000,5000*2**Math.min(failures,3)));}
   }
-
-  const cfg = statusConfig[status] || statusConfig.en_route;
-  const workerPos = tracking?.worker ? { lat: tracking.worker.lat, lng: tracking.worker.lng } : null;
-  const mapCenter = userPos || workerPos;
-
-  return (
-    <div className="min-h-screen flex flex-col" style={{ background: "var(--bg-app)" }}>
-      {/* Header */}
-      <div className="flex items-center gap-3 px-4 pt-5 pb-3 shrink-0">
-        <button onClick={() => router.back()}
-          className="w-9 h-9 rounded-xl flex items-center justify-center"
-          style={{ background: "var(--bg-surface)" }}>
-          <span className="text-[14px]">←</span>
-        </button>
-        <div className="flex-1">
-          <p className="text-[15px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>
-            Live Tracking
-          </p>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            <div className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: cfg.color }} />
-            <p className="text-[10px] font-bold" style={{ color: cfg.color }}>{scheduled && status==="accepted"?"Scheduled · "+new Date(scheduled).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})+" IST":cfg.label}</p>
-          </div>
-        </div>
-        <button onClick={() => setShowChat(c => !c)}
-          className="relative w-9 h-9 rounded-xl flex items-center justify-center"
-          style={{ background: showChat ? "var(--brand)" : "var(--bg-surface)" }}>
-          <span className="text-[16px]">💬</span>
-        </button>
-      </div>
-
-      {/* Map — fills remaining space */}
-      <div className="flex-1 relative min-h-[260px] mx-4 rounded-[20px] overflow-hidden" style={{ background: "var(--bg-surface)" }}>
-        {loading ? (
-          <div className="absolute inset-0 w-full h-full skeleton rounded-[20px]" />
-        ) : !mapCenter ? <p className="p-5 text-sm">Waiting for location data</p> : (
-          <LiveMap
-            center={mapCenter}
-            workerPos={workerPos}
-            userPos={userPos}
-            workerIcon={worker?.tradeIcon || "🔧"}
-            isDark={isDark}
-            className="w-full h-full"
-            zoom={14}
-          />
-        )}
-
-        {/* ETA pill overlay */}
-        {status === "en_route" && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 flex items-center gap-2"
-            style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)" }}>
-            <span className="text-[14px]">🚗</span>
-            <span className="text-[13px] font-black text-white" style={{ fontFamily: "'JetBrains Mono',monospace" }}>
-              {eta} min
-            </span>
-            <span className="text-[10px] text-white opacity-60">away</span>
-          </div>
-        )}
-
-        {/* Arrived badge */}
-        {(status === "arrived" || status === "working") && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 flex items-center gap-2"
-            style={{ background: status === "arrived" ? "rgba(245,158,11,0.9)" : "rgba(255,107,0,0.9)" }}>
-            <span className="text-[14px]">{cfg.icon}</span>
-            <span className="text-[12px] font-black text-white">{cfg.label}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Worker card */}
-      <div className="mx-4 mt-3 rounded-[20px] p-4 shrink-0" style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-card)" }}>
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full flex items-center justify-center text-[18px] font-black text-white shrink-0"
-            style={{ background: "var(--gradient-cta)" }}>
-            {worker?.initials || "W"}
-          </div>
-          <div className="flex-1">
-            <p className="text-[15px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>
-              {worker?.name || "Worker"}
-            </p>
-            <p className="text-[10px] font-bold mt-0.5" style={{ color: "var(--brand)" }}>
-              {worker?.tradeIcon} {worker?.trade} · ⭐ {worker?.rating?.toFixed(1) || "4.5"}
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-[11px] font-bold" style={{ color: "var(--text-3)", fontFamily: "'JetBrains Mono',monospace" }}>
-              KS {worker?.kaizyScore || 500}
-            </p>
-          </div>
-        </div>
-
-        {/* OTP — always visible so customer can share with worker */}
-        {tracking?.otp && status === "arrived" && bookingStatusExt==="arrived" && bookingAmount>0 && (
-          <div className="mt-3 rounded-[14px] p-3 flex items-center justify-between"
-            style={{ background: status === "arrived" ? "rgba(245,158,11,0.12)" : "var(--bg-surface)", border: status === "arrived" ? "1px solid rgba(245,158,11,0.3)" : "none" }}>
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-widest" style={{ color: "var(--text-3)" }}>Job Start OTP</p>
-              <p className="text-[22px] font-black tracking-[0.2em] mt-0.5"
-                style={{ color: status === "arrived" ? "var(--warning)" : "var(--text-1)", fontFamily: "'JetBrains Mono',monospace" }}>
-                {tracking.otp}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] font-medium text-right" style={{ color: "var(--text-3)" }}>
-                {status === "arrived" ? "Share this with worker\nto start the job" : "Share when worker\narrives"}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Distance */}
-        {tracking?.distanceKm != null && status === "en_route" && (
-          <p className="text-[10px] font-bold mt-2" style={{ color: "var(--text-3)" }}>
-            {tracking.distanceKm} km away · arriving in {eta} min
-          </p>
-        )}
-      </div>
-
-      {/* Quote approval card — worker sent a diagnosis + price */}
-      {quoteData && bookingStatusExt === "quote_sent" && (
-        <div className="mx-4 mt-3 rounded-[20px] p-4 shrink-0 anim-up"
-          style={{ background: "var(--bg-card)", border: "2px solid rgba(255,184,0,0.4)", boxShadow: "0 0 24px rgba(255,184,0,0.12)" }}>
-          <div className="flex items-center gap-2 mb-3">
-            <span className="text-[18px]">🔍</span>
-            <div>
-              <p className="text-[13px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>
-                Worker sent a quote
-              </p>
-              <p className="text-[10px] font-medium" style={{ color: "var(--warning, #FFB800)" }}>
-                Approve to start work
-              </p>
-            </div>
-          </div>
-
-          {/* Diagnosis */}
-          <div className="rounded-[14px] p-3 mb-3" style={{ background: "var(--bg-surface)" }}>
-            <p className="text-[9px] font-bold uppercase tracking-widest mb-1" style={{ color: "var(--text-3)" }}>
-              Diagnosis
-            </p>
-            <p className="text-[12px] font-medium leading-relaxed" style={{ color: "var(--text-1)" }}>
-              {quoteData.diagnosis}
-            </p>
-            {quoteData.complexity && (
-              <span className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-[9px] font-bold"
-                style={{ background: "var(--bg-elevated)", color: "var(--text-2)" }}>
-                {quoteData.complexity} job
-              </span>
-            )}
-          </div>
-
-          {/* Price breakdown */}
-          <div className="rounded-[14px] p-3 mb-4" style={{ background: "var(--brand-tint)" }}>
-            <div className="flex justify-between mb-1">
-              <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Labour</span>
-              <span className="text-[11px] font-bold" style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono',monospace" }}>
-                ₹{(quoteData.amount - quoteData.partsCost).toFixed(0)}
-              </span>
-            </div>
-            {quoteData.partsCost > 0 && (
-              <div className="flex justify-between mb-1">
-                <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Parts / Materials</span>
-                <span className="text-[11px] font-bold" style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono',monospace" }}>
-                  ₹{quoteData.partsCost.toFixed(0)}
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between border-t pt-2 mt-1" style={{ borderColor: "var(--border-1)" }}>
-              <span className="text-[13px] font-black" style={{ color: "var(--text-1)" }}>Total</span>
-              <span className="text-[18px] font-black" style={{ color: "var(--brand)", fontFamily: "'JetBrains Mono',monospace" }}>
-                ₹{quoteData.amount}
-              </span>
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              onClick={() => handleQuoteAction("reject")}
-              disabled={quoteProcessing}
-              className="rounded-[14px] py-3 text-[13px] font-black active:scale-95 transition-transform disabled:opacity-50"
-              style={{ background: "var(--bg-elevated)", color: "var(--text-2)" }}>
-              ✕ Reject
-            </button>
-            <button
-              onClick={() => handleQuoteAction("approve")}
-              disabled={quoteProcessing}
-              className="rounded-[14px] py-3 text-[13px] font-black text-white active:scale-95 transition-transform disabled:opacity-50"
-              style={{ background: quoteProcessing ? "var(--bg-elevated)" : "var(--gradient-cta)" }}>
-              {quoteProcessing ? "..." : "✓ Approve"}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Quote rejected — only visit fee */}
-      {bookingStatusExt === "quote_rejected" && (
-        <div className="mx-4 mt-3 rounded-[16px] p-4 shrink-0 text-center"
-          style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)" }}>
-          <p className="text-[13px] font-bold" style={{ color: "#EF4444" }}>Quote rejected</p>
-          <p className="text-[11px] mt-1" style={{ color: "var(--text-3)" }}>Worker will charge only the visit fee.</p>
-        </div>
-      )}
-
-      {/* Payment card — when completed */}
-      {status==="completed" && <Link className="mx-4 my-3 p-4 rounded-xl bg-orange-500 text-black text-center font-bold" href={"/kaizypay?bookingId="+encodeURIComponent(bookingId)}>
-        {showPayment && bookingAmount>0?"Review payment · ₹"+bookingAmount:"Check payment status"}
-      </Link>}
-
-      {/* Quick actions row */}
-      <div className="mx-4 mt-3 mb-6 grid grid-cols-3 gap-2.5 shrink-0">
-        <button onClick={() => setShowChat(c => !c)}
-          className="rounded-[14px] py-3 flex flex-col items-center gap-1 active:scale-95 transition-transform"
-          style={{ background: "var(--bg-card)" }}>
-          <span className="text-[18px]">💬</span>
-          <span className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>Chat</span>
-        </button>
-        <a hidden={!workerPhone} href={workerPhone?"tel:"+workerPhone:undefined}
-          className="rounded-[14px] py-3 flex flex-col items-center gap-1"
-          style={{ background: "var(--bg-card)" }}>
-          <span className="text-[18px]">📞</span>
-          <span className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>Call</span>
-        </a>
-        <Link href="/my-bookings"
-          className="rounded-[14px] py-3 flex flex-col items-center gap-1"
-          style={{ background: "var(--bg-card)" }}>
-          <span className="text-[18px]">📋</span>
-          <span className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>Bookings</span>
-        </Link>
-      </div>
-
-      {/* Chat panel — slides up */}
-      {showChat && (
-        <div className="fixed inset-0 z-50 flex flex-col" style={{ background: "var(--bg-app)" }}>
-          {/* Chat header */}
-          <div className="flex items-center gap-3 px-4 pt-5 pb-3" style={{ borderBottom: "1px solid var(--border-1)" }}>
-            <button onClick={() => setShowChat(false)}
-              className="w-9 h-9 rounded-xl flex items-center justify-center"
-              style={{ background: "var(--bg-surface)" }}>
-              <span className="text-[14px]">←</span>
-            </button>
-            <div>
-              <p className="text-[14px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue',sans-serif" }}>
-                Chat with {worker?.name || "Worker"}
-              </p>
-              <p className="text-[10px]" style={{ color: "var(--brand)" }}>● Online</p>
-            </div>
-          </div>
-
-          {/* Quick replies */}
-          <div className="flex gap-2 px-4 py-2 overflow-x-auto" style={{ borderBottom: "1px solid var(--border-1)" }}>
-            {["I'm ready", "Which floor?", "Gate closed?", "5 more min", "Payment done"].map(q => (
-              <button key={q} onClick={() => sendMessage(q)}
-                className="shrink-0 rounded-full px-3 py-1.5 text-[10px] font-bold active:scale-95 transition-transform"
-                style={{ background: "var(--bg-surface)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
-                {q}
-              </button>
-            ))}
-          </div>
-
-          {/* Messages */}
-          <div ref={chatRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
-            {messages.length === 0 && (
-              <p className="text-center text-[11px] py-8" style={{ color: "var(--text-3)" }}>No messages yet. Say hi!</p>
-            )}
-            {messages.map(m => {
-              const isMe = m.sender_type === "hirer" || m.sender_id === user?.id;
-              return (
-                <div key={m.id} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                  <div className="max-w-[75%] rounded-[14px] px-3.5 py-2.5"
-                    style={{ background: isMe ? "var(--brand)" : "var(--bg-card)" }}>
-                    <p className="text-[12px] font-medium" style={{ color: isMe ? "white" : "var(--text-1)" }}>{m.content}</p>
-                    <p className="text-[9px] mt-0.5" style={{ color: isMe ? "rgba(255,255,255,0.6)" : "var(--text-3)" }}>
-                      {new Date(m.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Input */}
-          <div className="px-4 pb-8 pt-3 flex gap-2" style={{ borderTop: "1px solid var(--border-1)" }}>
-            <input
-              value={chatInput}
-              onChange={e => setChatInput(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && sendMessage("")}
-              placeholder="Type a message…"
-              className="flex-1 rounded-[14px] px-4 py-3 text-[13px] outline-none"
-              style={{ background: "var(--bg-surface)", color: "var(--text-1)", border: "1px solid var(--border-1)" }}
-            />
-            <button onClick={() => sendMessage("")}
-              disabled={!chatInput.trim()}
-              className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
-              style={{ background: chatInput.trim() ? "var(--brand)" : "var(--bg-surface)" }}>
-              <span className="text-[18px]">↑</span>
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  const wake=()=>{if(!document.hidden)poll();};poll();window.addEventListener("online",wake);document.addEventListener("visibilitychange",wake);
+  return()=>{controller.abort();clearTimeout(timer);window.removeEventListener("online",wake);document.removeEventListener("visibilitychange",wake);};
+ },[id,refresh]);
+ async function quote(action:"approve"|"reject"){
+  if(!booking||booking.status!=="quote_sent"||failed||actionLock.current)return;
+  actionLock.current=true;setBusy(true);setActionError(false);
+  try{
+   const res=await fetch("/api/bookings/quote",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({bookingId:id,action,amount:Number(booking.quoted_amount)}),signal:AbortSignal.timeout(15000)});
+   const json=await res.json();if(!res.ok||!json.success)throw Error();
+   setBooking(row=>row?{...row,status:json.data.status,total_amount:json.data.approvedAmount??row.total_amount}:row);
+  }catch{setActionError(true);}
+  finally{actionLock.current=false;setBusy(false);setRefresh(n=>n+1);}
+ }
+ const status=booking?.status||"",active=matchesBooking(status,"active"),closed=matchesBooking(status,"completed");
+ const updated=Date.parse(tracking?.updatedAt||"");
+ const fresh=Number.isFinite(updated)&&clock-updated>=-10000&&clock-updated<90000&&!failed&&!gpsFailed;
+ const workerPos=fresh&&status==="en_route"?point(tracking?.worker?.lat,tracking?.worker?.lng):null;
+ const dest=point(booking?.job?.latitude,booking?.job?.longitude);
+ const showEta=workerPos&&typeof tracking?.eta==="number"&&Number.isFinite(tracking.eta)&&tracking.eta>=0;
+ const quoteTotal=Number(booking?.quoted_amount||0),parts=Number(booking?.parts_cost||0);
+ const trade=booking?.job?.trade||"";
+ return <section className="kaizy-workspace ktrack p-4 sm:p-6 space-y-4" style={{color:"var(--text-1)"}}>
+  <header className="flex items-center gap-3"><Link href="/my-bookings" className="khistory-refresh" aria-label={l("Back to bookings","பதிவுகளுக்கு திரும்பு")}><ArrowLeft size={20}/></Link><div className="flex-1 min-w-0"><h1>{l("Booking tracking","பதிவு கண்காணிப்பு")}</h1><p className="text-sm" style={{color:"var(--text-2)"}}>{booking?bookingStatusLabel(status,locale==="ta"):l("Checking booking…","பதிவை சரிபார்க்கிறது…")}</p></div><button className="khistory-refresh" aria-label={l("Refresh","புதுப்பி")} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={18}/></button></header>
+  {failed&&<div className="khistory-notice" role="alert">{l("Could not refresh. Live location and actions are unavailable until reconnected.","புதுப்பிக்க முடியவில்லை. இணைப்பு கிடைத்ததும் நிலை புதுப்பிக்கப்படும்.")}<button className="underline" onClick={()=>setRefresh(n=>n+1)}>{l("Retry","மீண்டும் முயலவும்")}</button></div>}
+  {denied?<div className="khistory-empty"><h2>{l("Booking unavailable","பதிவு கிடைக்கவில்லை")}</h2><Link href="/my-bookings" className="khistory-primary">{l("My bookings","என் பதிவுகள்")}</Link></div>:!booking&&!failed?<LoadingShell/>:booking&&<>
+   {booking.scheduled_for&&<div className="khistory-card"><div className="flex items-center gap-2 font-bold"><CalendarDays size={20}/>{l("Scheduled visit","முன்பதிவு வருகை")}</div><p>{bookingDate(booking.scheduled_for,locale==="ta")}</p></div>}
+   <article className="khistory-card"><div className="flex flex-wrap justify-between gap-2"><h2 className="font-bold text-lg">{booking.worker_name|| (booking.worker_id?l("Assigned worker","ஒதுக்கப்பட்ட பணியாளர்"):l("Worker not assigned","பணியாளர் ஒதுக்கப்படவில்லை"))}</h2><span className="khistory-status" data-state={closed?"complete":active?"active":"other"}>{bookingStatusLabel(status,locale==="ta")}</span></div><p className="capitalize text-sm">{locale==="ta"?tamilTrades[trade]||trade:trade.replaceAll("_"," ")}</p>{booking.job?.address&&<p className="flex gap-2 text-sm"><MapPin className="shrink-0" size={18}/>{booking.job.address}</p>}
+   {(active||closed)&&booking.worker_id&&<div className="khistory-actions"><Link href={"/chat?bookingId="+encodeURIComponent(id)} className="khistory-secondary"><MessageCircle size={18}/>{l("Chat","உரையாடல்")}</Link>{active&&!failed&&booking.worker_phone&&<a className="khistory-secondary" href={"tel:"+booking.worker_phone}><Phone size={16}/>{l("Call worker","அழைக்கவும்")}</a>}</div>}</article>
+   {active&&dest&&<div className="khistory-card"><h2 className="font-bold">{l("Service location","சேவை இடம்")}</h2><div className="ktrack-map"><LiveMap center={dest} userPos={dest} workerPos={workerPos} isDark={isDark} className="w-full h-full" zoom={14}/></div><p className="text-sm" role="status">{showEta?l(`Estimated arrival: ${tracking?.eta} min`,`மதிப்பிடப்பட்ட வருகை: ${tracking?.eta} நிமிடம்`):status==="en_route"?l("Live GPS is not current. Waiting for a worker location update.","நேரடி இருப்பிடத் தகவல் கிடைக்கவில்லை. புதுப்பிப்பை எதிர்பார்க்கிறது."):l("Worker location appears once travel begins.","பயணம் தொடங்கியதும் பணியாளர் இருப்பிடம் தெரியும்.")}</p>{showEta&&<p className="text-xs" style={{color:"var(--text-2)"}}>{l("GPS updated","இருப்பிடம் புதுப்பித்த நேரம்")}: {bookingDate(tracking?.updatedAt,locale==="ta")}</p>}</div>}
+   {status==="quote_sent"&&quoteTotal>0&&<article className="khistory-card"><h2 className="font-bold text-lg">{l("Review the worker quote","விலை மதிப்பீட்டை சரிபார்க்கவும்")}</h2><p>{booking.worker_diagnosis}</p><div className="space-y-2 text-sm"><div className="flex justify-between"><span>{l("Labour","வேலை கட்டணம்")}</span><strong>₹{quoteTotal-parts}</strong></div><div className="flex justify-between"><span>{l("Materials","பொருட்கள்")}</span><strong>₹{parts}</strong></div><div className="flex justify-between border-t pt-2 font-bold"><span>{l("Total","மொத்தம்")}</span><span>₹{quoteTotal}</span></div></div>{actionError&&<p role="alert">{l("Quote update not confirmed. Refresh before retrying.","விலை மாற்றம் உறுதி செய்யப்படவில்லை.")}</p>}<div className="khistory-actions"><button className="khistory-secondary" disabled={busy||failed} onClick={()=>quote("reject")}>{l("Reject","நிராகரி")}</button><button className="khistory-primary" disabled={busy||failed} onClick={()=>quote("approve")}>{busy?l("Updating…","புதுப்பிக்கிறது…"):l("Approve quote","விலையை ஏற்கவும்")}</button></div></article>}
+   {status==="arrived"&&booking.quote_approved_at&&booking.total_amount>0&&booking.otp&&!failed&&<article className="khistory-card"><div className="flex gap-2 items-center font-bold"><ShieldCheck size={20}/>{l("Job start code","வேலை தொடக்க குறியீடு")}</div><p className="text-3xl tracking-widest font-bold">{booking.otp}</p><p className="text-sm">{l("Share only with your assigned worker when ready to start.","வேலை தொடங்கத் தயாரானால் உங்கள் பணியாளரிடம் மட்டும் பகிரவும்.")}</p></article>}
+   {status==="quote_rejected"&&<div className="khistory-notice">{l("Quote rejected. Check with the worker for the next step.","விலை நிராகரிக்கப்பட்டது. அடுத்த படிக்கு பணியாளருடன் பேசவும்.")}</div>}
+   {closed&&<Link href={"/kaizypay?bookingId="+encodeURIComponent(id)} className="khistory-primary">{l("Payment details","கட்டண விவரம்")}{Number(booking.total_amount)>0?" · ₹"+Number(booking.total_amount).toLocaleString("en-IN"):""}</Link>}
+  </>}
+ </section>;
 }
-
-export default function TrackingPage() {
-  return (
-    <Suspense fallback={<LoadingShell />}>
-      <TrackingContent />
-    </Suspense>
-  );
+function Content(){
+ const q=useSearchParams(),id=q.get("bookingId")||q.get("id"),{user,loading}=useAuth(),router=useRouter(),{locale}=useI18n();
+ useEffect(()=>{if(!loading&&!user)router.replace("/login?redirect="+encodeURIComponent("/tracking?bookingId="+(id||"")));else if(user?.user_type==="worker")router.replace(id?"/active-job?bookingId="+encodeURIComponent(id):"/worker/my-jobs");},[loading,user,id,router]);
+ if(loading||!user||user.user_type==="worker")return <LoadingShell/>;
+ if(!id)return <section className="kaizy-workspace p-5 space-y-4"><h1>{locale==="ta"?"பதிவை தேர்வு செய்யவும்":"Choose a booking"}</h1><Link className="khistory-primary" href="/my-bookings">{locale==="ta"?"என் பதிவுகள்":"My bookings"}</Link></section>;
+ return <TrackingView key={user.id+":"+id} id={id}/>;
 }
+export default function TrackingPage(){return <Suspense fallback={<LoadingShell/>}><Content/></Suspense>;}

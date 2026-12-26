@@ -38,8 +38,11 @@ export async function POST(req: NextRequest) {
       address = "Emergency Location",
       problemType = "power_failure",
       workerId = null,
+      requestId,
     } = body;
 
+    if(requestId!==undefined&&(typeof requestId!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)))return NextResponse.json({success:false,error:"Invalid request ID"},{status:400});
+    if(typeof address!=="string"||!address.trim()||address.length>500)return NextResponse.json({success:false,error:"Enter a service address"},{status:400});
     // 1. Validate request
     if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
       return NextResponse.json(
@@ -58,9 +61,19 @@ export async function POST(req: NextRequest) {
     if (unavailable) return unavailable;
     const supabase = getSupabase();
 
+    async function existingRequest(){
+      if(!requestId)return null;
+      const {data,error}=await supabase.from("jobs").select("id,hirer_id,status,job_type,expires_at").eq("id",requestId).maybeSingle();
+      if(error)return serviceUnavailable(SOS_FALLBACK);
+      if(!data)return null;
+      if(data.hirer_id!==hirerId||data.job_type!=="sos")return NextResponse.json({success:false,error:"Request ID conflict"},{status:409});
+      return NextResponse.json({success:true,jobId:data.id,status:data.status,expiresAt:data.expires_at,reused:true});
+    }
+    const existing=await existingRequest();if(existing)return existing;
+
     // 2. Map problemType to trade
-    const trade = body.trade || tradeMap[problemType] || "electrician";
-    if(typeof trade!=="string" || !/^[a-z0-9_ -]{1,60}$/i.test(trade) || typeof problemType!=="string") return NextResponse.json({success:false,error:"Choose a service"},{status:400});
+    const trade = tradeMap[problemType];
+    if(typeof trade!=="string" || !/^[a-z0-9_ -]{1,60}$/i.test(trade) || typeof problemType!=="string" || (body.trade!=null&&body.trade!==trade)) return NextResponse.json({success:false,error:"Choose a service"},{status:400});
 
     // 3. Get emergency pricing
     const { data: pricingData } = await supabase
@@ -87,6 +100,7 @@ export async function POST(req: NextRequest) {
       Number.isFinite(Number(w.distance_km)) && Number(w.distance_km) >= 0 && Number(w.distance_km) <= 15
     ).sort((a, b) => a.distance_km - b.distance_km);
 
+    targetWorkers=Array.from(new Map(targetWorkers.map(w=>[w.id,w])).values());
     // If a specific worker was pre-selected, prioritize them
     if (workerId) {
       const specific = targetWorkers.find((w: { id: string }) => w.id === workerId);
@@ -99,6 +113,7 @@ export async function POST(req: NextRequest) {
     const { data: job, error: jobError } = await supabase
       .from("jobs")
       .insert({
+        ...(requestId?{id:requestId}:{}),
         hirer_id: hirerId,
         trade,
         problem_type: problemType,
@@ -117,6 +132,7 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (jobError || !job) {
+      if(requestId&&jobError?.code==="23505"){const concurrent=await existingRequest();if(concurrent)return concurrent;}
       console.error("[dispatch/sos create job error]", jobError);
       return serviceUnavailable(SOS_FALLBACK);
     }
@@ -171,6 +187,8 @@ export async function POST(req: NextRequest) {
       jobId: job.id,
       status: "searching",
       workersNotified: alertRows.length,
+      workersAlerted:alertRows.length,
+      expiresAt,
       estimatedWait: 45,
       visitCharge,
     });

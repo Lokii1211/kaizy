@@ -12,7 +12,8 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const bookingId = searchParams.get('booking_id');
-    const limit = Math.min(Number(searchParams.get('limit')) || 100, 200);
+    const requested=Number(searchParams.get('limit')||100);
+    const limit=Number.isInteger(requested)?Math.max(1,Math.min(200,requested)):100;
 
     if (!bookingId) {
       return NextResponse.json({ success: true, data: [] });
@@ -24,12 +25,13 @@ export async function GET(req: NextRequest) {
     }
 
     // Verify user is party to booking
-    const { data: bk } = await supabaseAdmin
+    const { data: bk,error: bookingError } = await supabaseAdmin
       .from('bookings')
-      .select('hirer_id, worker_id, jobs(hirer_id)')
+      .select('hirer_id, worker_id, status, jobs(hirer_id)')
       .eq('id', bookingId)
       .single();
 
+    if(bookingError && bookingError.code!=="PGRST116")return NextResponse.json({success:false,error:"Booking temporarily unavailable"},{status:503});
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const bkRaw = bk as any;
     const isParty = bk && (bkRaw.hirer_id === jwtUser.sub || bkRaw.worker_id === jwtUser.sub || bkRaw.jobs?.hirer_id === jwtUser.sub);
@@ -46,7 +48,7 @@ export async function GET(req: NextRequest) {
 
     if(error) throw error;
 
-    return NextResponse.json({ success: true, data: (data || []).reverse() });
+    return NextResponse.json({ success: true, data: (data || []).reverse(),canSend:Boolean(bkRaw.worker_id)&&!['cancelled','refunded'].includes(bkRaw.status) });
   } catch {
     return NextResponse.json({success:false,error:"Messages unavailable"},{status:503});
   }
@@ -66,7 +68,8 @@ function sanitizeMessageContent(raw: string): string {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { content, bookingId } = body;
+    const { content, bookingId, messageId } = body;
+    if(messageId!==undefined && (typeof messageId!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(messageId)))return NextResponse.json({success:false,error:'Invalid message ID'},{status:400});
 
     if (typeof content!=="string" || content.length>2000 || !content.trim()) {
       return NextResponse.json({ success: false, error: 'Empty message' }, { status: 400 });
@@ -81,12 +84,13 @@ export async function POST(req: NextRequest) {
     }
 
     // Verify booking party
-    const { data: bk } = await supabaseAdmin
+    const { data: bk,error: bookingError } = await supabaseAdmin
       .from('bookings')
-      .select('hirer_id, worker_id, jobs(hirer_id)')
+      .select('hirer_id, worker_id, status, jobs(hirer_id)')
       .eq('id', bookingId)
       .single();
 
+    if(bookingError && bookingError.code!=="PGRST116")return NextResponse.json({success:false,error:"Booking temporarily unavailable"},{status:503});
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const bkRaw = bk as any;
     const isParty = bk && (bkRaw.hirer_id === jwtUser.sub || bkRaw.worker_id === jwtUser.sub || bkRaw.jobs?.hirer_id === jwtUser.sub);
@@ -95,11 +99,13 @@ export async function POST(req: NextRequest) {
     }
 
     const senderId = jwtUser.sub;
+    if(!bkRaw.worker_id || ['cancelled','refunded'].includes(bkRaw.status))return NextResponse.json({success:false,error:'Conversation is read-only'},{status:409});
     const sanitizedContent = sanitizeMessageContent(content.trim());
 
     const { data, error } = await supabaseAdmin
       .from('messages')
       .insert({
+        ...(messageId?{id:messageId}:{}),
         booking_id: bookingId,
         sender_id: senderId,
         content: sanitizedContent,
@@ -110,6 +116,12 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (error) {
+      if(messageId && error.code==='23505'){
+        const {data:existing,error:lookupError}=await supabaseAdmin.from('messages').select('id, booking_id, sender_id, message_type, content, created_at, is_read').eq('id',messageId).eq('booking_id',bookingId).eq('sender_id',senderId).maybeSingle();
+        if(lookupError)return NextResponse.json({success:false,error:"Retry temporarily unavailable"},{status:503});
+        if(existing?.content===sanitizedContent)return NextResponse.json({success:true,data:existing});
+        return NextResponse.json({success:false,error:'Message ID conflict'},{status:409});
+      }
       console.error('[chat send]', error);
       return NextResponse.json({ success: false, error: "Send failed" },{status:503});
     }
