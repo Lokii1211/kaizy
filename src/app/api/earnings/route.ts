@@ -9,14 +9,11 @@ import { getUserFromRequest } from '@/lib/auth';
 // Auth: JWT required (workerId from cookie, never from query)
 // ═══════════════════════════════════════════════════════
 
-const COMMISSION_RATE = 0.13; // 13% platform commission
-const PLATFORM_MIN   = 5;     // minimum ₹5 per job
-
-function calcNetEarning(totalAmount: number): number {
-  const commission = Math.max(PLATFORM_MIN, Math.round(totalAmount * COMMISSION_RATE));
-  return Math.max(0, totalAmount - commission);
+// Use the amounts already recorded on the booking. Do not invent a fee.
+function calcNetEarning(gross:number,net:unknown,fee:unknown):number {
+  if(net!=null&&Number.isFinite(Number(net)))return Math.min(gross,Math.max(0,Number(net)));
+  return Math.max(0,gross-(fee!=null&&Number.isFinite(Number(fee))?Math.max(0,Number(fee)):0));
 }
-
 function calcTier(kaizyScore: number, totalJobs: number): { tier: string; color: string; nextTier: string; jobsToNext: number; scoreToNext: number } {
   if (kaizyScore >= 800 && totalJobs >= 100) return { tier: "KaizyPro", color: "#FF6B00", nextTier: "Max", jobsToNext: 0, scoreToNext: 0 };
   if (kaizyScore >= 600 && totalJobs >= 50)  return { tier: "Elite",    color: "#8B5CF6", nextTier: "KaizyPro", jobsToNext: Math.max(0, 100 - totalJobs), scoreToNext: Math.max(0, 800 - kaizyScore) };
@@ -70,6 +67,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
 
+    if(jwt.userType!=="worker")return NextResponse.json({success:false,error:"Workers only"},{status:403});
     const { searchParams } = new URL(req.url);
     const period = searchParams.get('period') || 'month';
 
@@ -86,10 +84,10 @@ export async function GET(req: NextRequest) {
     const supabase = getSupabase();
 
     // Fetch completed bookings for this worker in the period
-    const { data: bookings } = await supabase
+    const { data: bookings,error:bookingError } = await supabase
       .from('bookings')
       .select(`
-        id, total_amount, net_to_worker, hirer_price,
+        id, total_amount, net_to_worker, hirer_price,platform_fee,payment_status,checkout_mode,
         created_at, completed_at, status,
         job_id, hirer_id,
         jobs(trade, description),
@@ -97,9 +95,11 @@ export async function GET(req: NextRequest) {
       `)
       .eq('worker_id', jwt.sub)
       .eq('status', 'completed')
-      .gte('created_at', startDate.toISOString())
+      .in('payment_status',['captured','released']).in('checkout_mode',['live','cash'])
+      .gte('completed_at', startDate.toISOString())
       .order('created_at', { ascending: false });
 
+    if(bookingError)return NextResponse.json({success:false,error:'Earnings unavailable'},{status:503});
     // Fetch all completed dates for streak (last 30 days regardless of period)
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const { data: streakBookings } = await supabase
@@ -123,20 +123,22 @@ export async function GET(req: NextRequest) {
 
     // Fetch last 7 days for chart (always 7 days regardless of period)
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const { data: chartBookings } = await supabase
+    const { data: chartBookings,error:chartError } = await supabase
       .from('bookings')
-      .select('completed_at, total_amount, net_to_worker')
+      .select('completed_at, total_amount, net_to_worker,platform_fee')
       .eq('worker_id', jwt.sub)
       .eq('status', 'completed')
-      .gte('created_at', sevenDaysAgo.toISOString())
+      .in('payment_status',['captured','released']).in('checkout_mode',['live','cash'])
+      .gte('completed_at', sevenDaysAgo.toISOString())
       .not('completed_at', 'is', null);
 
+    if(chartError)return NextResponse.json({success:false,error:'Earnings unavailable'},{status:503});
     // Build earnings entries for the period
     const entries = (bookings || []).map((b) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const raw = b as any;
       const grossAmount = Number(b.total_amount || b.hirer_price || 0);
-      const netAmount = Number(b.net_to_worker || calcNetEarning(grossAmount));
+      const netAmount = calcNetEarning(grossAmount,b.net_to_worker,b.platform_fee);
       const trade = raw.jobs?.trade || '';
       const hirerName = raw.users?.name || 'Customer';
 
@@ -146,7 +148,7 @@ export async function GET(req: NextRequest) {
         amount: netAmount,
         gross_amount: grossAmount,
         type: 'job_payment',
-        status: 'credited',
+        status:b.checkout_mode==='cash'||b.payment_status==='released'?'credited':'pending',
         created_at: b.created_at,
         completed_at: b.completed_at,
         hirer_name: hirerName,
@@ -169,7 +171,7 @@ export async function GET(req: NextRequest) {
     // Weekly chart
     const chartData = (chartBookings || []).map(b => ({
       completed_at: b.completed_at || '',
-      net_amount: Number(b.net_to_worker || calcNetEarning(Number(b.total_amount || 0))),
+      net_amount: calcNetEarning(Number(b.total_amount||0),b.net_to_worker,b.platform_fee),
     }));
     const weeklyChart = buildWeeklyChart(chartData);
 
@@ -196,54 +198,10 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/earnings — Claim streak bonus
-export async function POST(req: NextRequest) {
-  try {
-    const jwt = await getUserFromRequest(req.cookies);
-    if (!jwt?.sub) return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
-
-    const body = await req.json().catch(() => ({}));
-    const bonusType = body.type || 'streak_7';
-
-    const supabase = getSupabase();
-    const now = new Date();
-
-    // Re-verify streak from actual data
-    const thirtyAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    const { data: streakRows } = await supabase.from('bookings').select('completed_at')
-      .eq('worker_id', jwt.sub).eq('status', 'completed')
-      .gte('created_at', thirtyAgo.toISOString()).not('completed_at', 'is', null);
-    const streak = calcStreak((streakRows || []).map(r => r.completed_at || '').filter(Boolean));
-
-    const minStreak = bonusType === 'streak_7' ? 7 : bonusType === 'streak_14' ? 14 : bonusType === 'streak_30' ? 30 : 7;
-    if (streak < minStreak) {
-      return NextResponse.json({ success: false, error: `Need ${minStreak}-day streak (you have ${streak})` }, { status: 400 });
-    }
-
-    // Check for duplicate claim this week
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const { data: existing } = await supabase.from('notifications')
-      .select('id').eq('user_id', jwt.sub).eq('type', 'STREAK_BONUS')
-      .gte('created_at', weekAgo.toISOString()).limit(1);
-    if (existing && existing.length > 0) {
-      return NextResponse.json({ success: false, error: 'Bonus already claimed this week' }, { status: 409 });
-    }
-
-    // Record the claim as a notification
-    const bonusAmount = bonusType === 'streak_30' ? 200 : bonusType === 'streak_14' ? 100 : 50;
-    await supabase.from('notifications').insert({
-      user_id: jwt.sub,
-      type: 'STREAK_BONUS',
-      title: `₹${bonusAmount} Streak Bonus Claimed! 🔥`,
-      body: `${streak}-day streak bonus of ₹${bonusAmount} will be added to your next payout.`,
-      data: { streak, bonusAmount, bonusType },
-      is_read: false,
-      created_at: now.toISOString(),
-    });
-
-    return NextResponse.json({ success: true, bonusAmount, streak, message: `₹${bonusAmount} streak bonus queued for your next payout!` });
-  } catch (error) {
-    console.error('[earnings bonus]', error);
-    return NextResponse.json({ success: false, error: 'Server error' }, { status: 500 });
-  }
+// Bonus payout is unavailable until a verified payout ledger is implemented.
+export async function POST(req:NextRequest){
+ const user=await getUserFromRequest(req.cookies);
+ if(!user)return NextResponse.json({success:false,error:"Sign in required"},{status:401});
+ if(user.userType!=="worker")return NextResponse.json({success:false,error:"Workers only"},{status:403});
+ return NextResponse.json({success:false,error:"Bonus payouts are not available yet"},{status:501});
 }

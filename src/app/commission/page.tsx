@@ -1,251 +1,27 @@
 "use client";
-
-import { useState, useEffect } from "react";
+import {useState,useEffect} from "react";
 import Link from "next/link";
-
-// ============================================================
-// COMMISSION STATUS — Worker commission ledger
-// ₹5 flat per job or 2% whichever is higher
-// Soft-blocks at ₹50 unpaid balance
-// Reference: Rapido captain earnings breakdown
-// ============================================================
-
-interface CommissionEntry {
-  id: string;
-  job_id: string;
-  trade: string;
-  date: string;
-  job_amount: number;
-  commission: number;
-  status: "paid" | "pending";
-}
-
-const tradeIcons: Record<string, string> = {
-  electrician: "⚡", plumber: "🔧", mechanic: "🚗",
-  ac_repair: "❄️", carpenter: "🪚", painter: "🎨", mason: "⚒️",
-};
-
-export default function CommissionPage() {
-  const [entries, setEntries] = useState<CommissionEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [paying, setPaying] = useState(false);
-
-  useEffect(() => {
-    const fetchCommission = async () => {
-      try {
-        const res = await fetch("/api/workers/commission");
-        const json = await res.json();
-        if (json.success && json.data?.entries) {
-          setEntries(json.data.entries);
-        } else {
-          setEntries([]);
-        }
-      } catch {
-        setEntries([]);
-      }
-      setLoading(false);
-    };
-    fetchCommission();
-  }, []);
-
-  const pendingAmount = entries.filter(e => e.status === "pending").reduce((s, e) => s + e.commission, 0);
-  const paidAmount = entries.filter(e => e.status === "paid").reduce((s, e) => s + e.commission, 0);
-  const totalJobs = entries.length;
-  const isBlocked = pendingAmount >= 50;
-
-  const handlePayNow = async () => {
-    setPaying(true);
-    // In production: open Razorpay/UPI for commission payment
-    setTimeout(() => {
-      setEntries(prev => prev.map(e => ({ ...e, status: "paid" as const })));
-      setPaying(false);
-    }, 1500);
-  };
-
-  return (
-    <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
-      {/* Header */}
-      <div className="px-5 pt-5 pb-3">
-        <div className="flex items-center gap-3 mb-5">
-          <Link href="/settings" aria-label="Go back" className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
-                style={{ background: "var(--bg-surface)" }}>
-            <span className="text-[14px]">←</span>
-          </Link>
-          <h1 className="text-[16px] font-black tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-            Commission
-          </h1>
-        </div>
-      </div>
-
-      {/* Block alert */}
-      {isBlocked && (
-        <div className="mx-5 mb-4 rounded-[18px] p-4 anim-spring"
-             style={{ background: "var(--danger-tint)", border: "1px solid var(--danger)" }}>
-          <div className="flex items-center gap-3">
-            <span className="text-[24px]">🚫</span>
-            <div className="flex-1">
-              <p className="text-[12px] font-black" style={{ color: "var(--danger)" }}>
-                Account Soft-Blocked
-              </p>
-              <p className="text-[10px] font-medium mt-0.5" style={{ color: "var(--text-2)" }}>
-                Pay ₹{pendingAmount} commission to accept new jobs
-              </p>
-            </div>
-          </div>
-          <button onClick={handlePayNow} disabled={paying}
-                  className="w-full mt-3 rounded-[14px] py-3 text-[12px] font-bold text-white active:scale-95 disabled:opacity-50 transition-all"
-                  style={{ background: "var(--danger)" }}>
-            {paying ? "Processing..." : `Pay ₹${pendingAmount} via UPI →`}
-          </button>
-        </div>
-      )}
-
-      {/* Summary cards */}
-      <div className="grid grid-cols-3 gap-2 px-5 mb-5">
-        <div className="rounded-[16px] p-3.5 text-center" style={{ background: "var(--bg-card)" }}>
-          <p className="text-[20px] font-black"
-             style={{ color: pendingAmount > 0 ? "var(--warning)" : "var(--success)", fontFamily: "'JetBrains Mono', monospace" }}>
-            ₹{pendingAmount}
-          </p>
-          <p className="text-[8px] font-bold uppercase tracking-wider mt-0.5" style={{ color: "var(--text-3)" }}>
-            Pending
-          </p>
-        </div>
-        <div className="rounded-[16px] p-3.5 text-center" style={{ background: "var(--bg-card)" }}>
-          <p className="text-[20px] font-black" style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono', monospace" }}>
-            ₹{paidAmount}
-          </p>
-          <p className="text-[8px] font-bold uppercase tracking-wider mt-0.5" style={{ color: "var(--text-3)" }}>
-            Total Paid
-          </p>
-        </div>
-        <div className="rounded-[16px] p-3.5 text-center" style={{ background: "var(--bg-card)" }}>
-          <p className="text-[20px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-            {totalJobs}
-          </p>
-          <p className="text-[8px] font-bold uppercase tracking-wider mt-0.5" style={{ color: "var(--text-3)" }}>
-            Jobs
-          </p>
-        </div>
-      </div>
-
-      {/* How commission works */}
-      <div className="mx-5 mb-5 rounded-[18px] p-4" style={{ background: "var(--brand-tint)" }}>
-        <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--brand)" }}>
-          How Commission Works
-        </p>
-        <div className="space-y-1.5">
-          {[
-            "₹5 flat per job OR 2% of job value — whichever is higher",
-            "Jobs under ₹250 → ₹0 commission (free!)",
-            "Auto-deducted from your earnings",
-            "If balance exceeds ₹50 → account soft-blocked",
-            "Pay via UPI to unlock instantly",
-          ].map((text, i) => (
-            <p key={i} className="text-[10px] font-medium flex items-start gap-2" style={{ color: "var(--text-2)" }}>
-              <span style={{ color: "var(--brand)" }}>{i < 3 ? "✓" : "⚠️"}</span>
-              {text}
-            </p>
-          ))}
-        </div>
-      </div>
-
-      {/* Pay button (if not blocked but has pending) */}
-      {!isBlocked && pendingAmount > 0 && (
-        <div className="mx-5 mb-5">
-          <button onClick={handlePayNow} disabled={paying}
-                  className="w-full rounded-[16px] py-3.5 text-[12px] font-bold active:scale-95 disabled:opacity-50 transition-all"
-                  style={{ background: "var(--bg-card)", color: "var(--text-1)" }}>
-            {paying ? "Processing..." : `Pay ₹${pendingAmount} Commission`}
-          </button>
-        </div>
-      )}
-
-      {/* No pending */}
-      {pendingAmount === 0 && !loading && (
-        <div className="mx-5 mb-5 rounded-[18px] p-4 text-center" style={{ background: "var(--success-tint)" }}>
-          <span className="text-[24px]">✅</span>
-          <p className="text-[12px] font-bold mt-1" style={{ color: "var(--success)" }}>
-            All Clear — ₹0 owed
-          </p>
-          <p className="text-[9px] font-medium mt-0.5" style={{ color: "var(--text-3)" }}>
-            You can accept all jobs without restriction
-          </p>
-        </div>
-      )}
-
-      {/* Transaction ledger */}
-      <div className="px-5">
-        <p className="text-[10px] font-bold uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-          Commission Ledger
-        </p>
-
-        {loading && [1, 2, 3].map(i => <div key={i} className="skeleton h-16 rounded-[14px] mb-2" />)}
-
-        {!loading && entries.length === 0 && (
-          <div className="rounded-[20px] p-8 text-center" style={{ background: "var(--bg-card)" }}>
-            <span className="text-[36px] block mb-2">📋</span>
-            <p className="text-[14px] font-bold" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>No commission data</p>
-            <p className="text-[11px] font-medium mt-1" style={{ color: "var(--text-3)" }}>
-              Commission entries will appear here after you complete jobs
-            </p>
-          </div>
-        )}
-
-        {!loading && entries.map(entry => (
-          <div key={entry.id} className="flex items-center gap-3 rounded-[14px] p-3 mb-2"
-               style={{ background: "var(--bg-card)" }}>
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center text-[16px] shrink-0"
-                 style={{ background: "var(--bg-surface)" }}>
-              {tradeIcons[entry.trade] || "🔧"}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-[11px] font-bold" style={{ color: "var(--text-1)" }}>
-                {entry.job_id} · ₹{entry.job_amount.toLocaleString("en-IN")}
-              </p>
-              <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>
-                {entry.date}
-              </p>
-            </div>
-            <div className="text-right shrink-0">
-              <p className="text-[12px] font-black"
-                 style={{ color: entry.status === "pending" ? "var(--warning)" : "var(--text-3)", fontFamily: "'JetBrains Mono', monospace" }}>
-                -₹{entry.commission}
-              </p>
-              <span className="text-[7px] font-bold px-1.5 py-0.5 rounded-full"
-                    style={{
-                      background: entry.status === "paid" ? "var(--success-tint)" : "var(--warning-tint)",
-                      color: entry.status === "paid" ? "var(--success)" : "var(--warning)",
-                    }}>
-                {entry.status === "paid" ? "PAID" : "PENDING"}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* KaizyPro upsell */}
-      <div className="mx-5 mt-6 rounded-[20px] p-5"
-           style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}>
-        <div className="flex items-center gap-3 mb-3">
-          <span className="text-[28px]">👑</span>
-          <div>
-            <p className="text-[14px] font-black text-white">KaizyPro — ₹299/mo</p>
-            <p className="text-[10px] font-medium text-white/60">0% commission + priority jobs</p>
-          </div>
-        </div>
-        <div className="space-y-1 mb-3">
-          {["0% commission on ALL jobs", "Top placement in search", "Priority job alerts (5s early)", "Dedicated support line"].map(b => (
-            <p key={b} className="text-[10px] font-medium text-white/80 flex items-center gap-1.5">
-              <span className="text-white">✓</span> {b}
-            </p>
-          ))}
-        </div>
-        <button className="w-full rounded-[14px] py-3 text-[12px] font-bold active:scale-95 transition-all"
-                style={{ background: "rgba(255,255,255,0.2)", color: "#fff", backdropFilter: "blur(8px)" }}>
-          Upgrade to Pro →
-        </button>
-      </div>
-    </div>
-  );
+import {useI18n} from "@/components/I18nProvider";
+import {ArrowLeft,Receipt,RefreshCw} from "lucide-react";
+type Entry={id:string;job_id:string;date:string;job_amount:number;commission:number;status:string};
+type Ledger={pending_amount:number;paid_amount:number;total_jobs:number;is_blocked:boolean;block_threshold:number;entries:Entry[]};
+export default function CommissionPage(){
+ const {locale}=useI18n();const t=(en:string,ta:string)=>locale==="ta"?ta:en;
+ const [ledger,setLedger]=useState<Ledger|null>(null),[error,setError]=useState(false),[loading,setLoading]=useState(true),[version,reload]=useState(0);
+ useEffect(()=>{let active=true;setLoading(true);setError(false);fetch("/api/workers/commission",{cache:"no-store"}).then(async r=>{const j=await r.json();if(!r.ok||!j.success)throw Error();if(active)setLedger(j.data);}).catch(()=>{if(active){setError(true);setLedger(null);}}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[version]);
+ const money=(n:number)=>"₹"+n.toLocaleString("en-IN",{maximumFractionDigits:2});
+ return <main className="kaizy-workspace p-5 pb-28 space-y-5">
+   <header className="flex items-center justify-between gap-3"><Link href="/dashboard/worker" aria-label="Back"><ArrowLeft/></Link><h1 className="font-black">{t("Commission","கமிஷன்")}</h1><button aria-label={t("Refresh","புதுப்பி")} onClick={()=>reload(n=>n+1)} disabled={loading}><RefreshCw size={20}/></button></header>
+   {loading?<div role="status" className="skeleton h-32 rounded-2xl"/>:error||!ledger?<div role="alert" className="rounded-2xl p-4 border"><p>{t("Ledger unavailable. Retry to check your balance.","கணக்கு விவரம் கிடைக்கவில்லை. மீண்டும் முயலவும்.")}</p><button className="underline" onClick={()=>reload(n=>n+1)}>{t("Retry","மீண்டும் முயலவும்")}</button></div>:<>
+    <section className="rounded-3xl p-5 text-white" style={{background:"#092e25"}}>
+      <p className="text-sm">{t("Recorded pending commission","நிலுவையில் உள்ள கமிஷன்")}</p><p className="text-4xl font-black my-3" style={{color:"#b9f66b"}}>{money(ledger.pending_amount)}</p>
+      <div className="grid grid-cols-2 gap-3 text-sm"><div><p className="text-white/80">{t("Recorded paid","செலுத்தப்பட்டது")}</p><p className="font-bold text-xl">{money(ledger.paid_amount)}</p></div><div><p className="text-white/80">{t("Ledger entries","பதிவுகள்")}</p><p className="font-bold text-xl">{ledger.total_jobs}</p></div></div>
+    </section>
+    {ledger.is_blocked&&<p role="status" className="p-4 rounded-xl border" style={{color:"var(--danger)"}}>{t("New job requests are paused due to pending commission.","நிலுவை கமிஷனால் புதிய வேலை கோரிக்கைகள் நிறுத்தப்பட்டுள்ளன.")}</p>}
+    {ledger.pending_amount>0&&<section className="rounded-2xl border p-4 space-y-2"><p className="font-bold">{t("Settlement","கட்டணம்")}</p><p className="text-sm">{t("Online commission settlement is not available yet. Contact support to resolve the recorded balance.","ஆன்லைன் கமிஷன் கட்டணம் தற்போது கிடைக்கவில்லை. நிலுவைத் தொகைக்கு ஆதரவை அணுகவும்.")}</p><Link className="block underline" href="/help">{t("Get help","உதவி பெறவும்")}</Link></section>}
+    <h2 className="font-bold">{t("Recent entries","சமீபத்திய பதிவுகள்")}</h2>
+    {!ledger.entries.length&&<div className="text-center rounded-2xl p-8" style={{background:"var(--bg-card)"}}><Receipt className="mx-auto mb-2"/><p>{t("No recorded commission entries","கமிஷன் பதிவுகள் இல்லை")}</p></div>}
+    {ledger.entries.map(e=><div key={e.id} className="flex justify-between items-center p-4 rounded-2xl border" style={{background:"var(--bg-card)"}}><div><p className="font-bold">#{e.job_id.slice(0,8)}</p><p className="text-sm" style={{color:"var(--text-3)"}}>{e.date} · {money(e.job_amount)}</p></div><div className="text-right"><p className="font-bold">{money(e.commission)}</p><p className="text-xs">{e.status==="paid"?t("Paid","செலுத்தப்பட்டது"):t("Pending","நிலுவை")}</p></div></div>)}
+   </>}
+ </main>;
 }

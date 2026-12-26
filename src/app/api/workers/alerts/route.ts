@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
         success: true,
         data: null,
         locked: true,
-        lockReason: `Pending commission ₹${totalPending} exceeds ₹200 limit. Please clear dues via UPI to receive new job alerts.`,
+        lockReason: `Pending commission ₹${totalPending} has reached the ₹200 limit. Contact support for verified settlement.`,
         pendingAmount: totalPending,
       });
     }

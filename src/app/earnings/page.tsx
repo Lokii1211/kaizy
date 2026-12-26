@@ -41,7 +41,8 @@ export default function EarningsPage() {
   const [totalJobs, setTotalJobs] = useState(0);
   const [loading, setLoading] = useState(true);
   // Commission state
-  const [commissionTotal, setCommissionTotal] = useState(0);
+  const [commissionTotal, setCommissionTotal] = useState<number|null>(null);
+  const [loadError,setLoadError]=useState(false);
   const [commissionPending, setCommissionPending] = useState(0);
   const [isBlocked, setIsBlocked] = useState(false);
 
@@ -55,10 +56,11 @@ export default function EarningsPage() {
 
   useEffect(() => {
     const fetchEarnings = async () => {
-      setLoading(true);
+      setLoading(true);setLoadError(false);
       try {
         const res = await fetch(`/api/earnings?period=${period}`);
         const json = await res.json();
+        if(!res.ok||!json.success)throw Error();
         if (json.success) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const mapped = (json.data || []).map((e: any) => ({
@@ -81,7 +83,7 @@ export default function EarningsPage() {
           if (json.weeklyChart?.length) setWeeklyChart(json.weeklyChart);
         }
       } catch (e) {
-        console.error("[earnings]", e);
+        setLoadError(true);setEarnings([]);setTotalEarnings(0);setTotalJobs(0);
       } finally {
         setLoading(false);
       }
@@ -95,12 +97,13 @@ export default function EarningsPage() {
       try {
         const res = await fetch('/api/commission');
         const json = await res.json();
+        if (!res.ok||!json.success||!json.data?.summary)throw Error();
         if (json.success && json.data?.summary) {
           setCommissionTotal(json.data.summary.totalCommission || 0);
           setCommissionPending(json.data.summary.totalPending || 0);
           setIsBlocked(json.data.summary.isBlocked || false);
         }
-      } catch { /* commission endpoint may not exist yet */ }
+      } catch {setCommissionTotal(null);}
     };
     fetchCommission();
   }, []);
@@ -124,8 +127,9 @@ export default function EarningsPage() {
     return <EarningsSkeleton />;
   }
 
+  if(loadError)return <div className="kaizy-workspace p-6"><p role="alert">Earnings unavailable. Retry to see your balance.</p><button className="underline" onClick={()=>location.reload()}>Retry</button></div>;
   return (
-    <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
+    <div className="kaizy-workspace min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
       {/* Header */}
       <div className="px-5 pt-5 pb-5" style={{ background: "var(--bg-app)" }}>
         <div className="flex justify-between items-center mb-5">
@@ -140,13 +144,13 @@ export default function EarningsPage() {
         {/* Total earnings card */}
         <div className="rounded-[20px] p-6 text-center" style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-card)" }}>
           <p className="text-[9px] font-bold uppercase tracking-widest" style={{ color: "var(--text-3)" }}>
-            {period === "today" ? "Today's" : period === "week" ? "This Week's" : "This Month's"} Earnings
+            {period === "today" ? "Today's" : period === "week" ? "This Week's" : "This Month's"} recorded earnings
           </p>
           <p className="text-[38px] font-black mt-1" style={{ color: "var(--success)", fontFamily: "'JetBrains Mono', monospace" }}>
             {formatPriceWithZero(totalEarnings)}
           </p>
           <p className="text-[10px] mt-1 font-medium" style={{ color: "var(--text-3)", fontFamily: "'JetBrains Mono', monospace" }}>
-            {totalJobs} jobs completed
+            {totalJobs} paid jobs
           </p>
         </div>
 
@@ -242,46 +246,6 @@ export default function EarningsPage() {
         </div>
       </div>
 
-      {/* Streak bonus claim banner */}
-      {streak >= 7 && !bonusClaimed && (
-        <div className="px-5 mb-4">
-          <div className="rounded-[16px] p-4 flex items-center gap-3" style={{ background: "linear-gradient(135deg, rgba(255,184,0,0.15), rgba(255,107,0,0.1))", border: "1px solid rgba(255,184,0,0.3)" }}>
-            <span className="text-[28px]">🔥</span>
-            <div className="flex-1">
-              <p className="text-[12px] font-black" style={{ color: "var(--text-1)" }}>
-                {streak}-Day Streak Bonus Ready!
-              </p>
-              <p className="text-[9px] font-medium mt-0.5" style={{ color: "var(--text-3)" }}>
-                Claim ₹{streak >= 30 ? 200 : streak >= 14 ? 100 : 50} added to your next payout
-              </p>
-            </div>
-            <button disabled={bonusClaiming}
-                    onClick={async () => {
-                      setBonusClaiming(true);
-                      try {
-                        const res = await fetch("/api/earnings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: streak >= 30 ? "streak_30" : streak >= 14 ? "streak_14" : "streak_7" }) });
-                        const j = await res.json();
-                        if (j.success) setBonusClaimed(true);
-                      } catch {}
-                      setBonusClaiming(false);
-                    }}
-                    className="rounded-[12px] px-3 py-2 text-[10px] font-black text-white active:scale-95 shrink-0 disabled:opacity-60"
-                    style={{ background: "#FFB800" }}>
-              {bonusClaiming ? "..." : "Claim"}
-            </button>
-          </div>
-        </div>
-      )}
-      {bonusClaimed && (
-        <div className="px-5 mb-4">
-          <div className="rounded-[16px] p-3.5 flex items-center gap-2" style={{ background: "var(--success-tint)" }}>
-            <span className="text-[18px]">✅</span>
-            <p className="text-[11px] font-bold" style={{ color: "var(--success)" }}>Bonus claimed! Will appear in your next UPI payout.</p>
-          </div>
-        </div>
-      )}
-
-      {/* Pending payouts section */}
       {pendingTotal > 0 && (
         <div className="px-5 mb-5">
           <div className="rounded-[16px] p-4" style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-card)" }}>
@@ -292,7 +256,7 @@ export default function EarningsPage() {
               </span>
             </div>
             <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>
-              {pendingEarnings.length} transaction{pendingEarnings.length !== 1 ? "s" : ""} awaiting payout via UPI
+              {pendingEarnings.length} transaction{pendingEarnings.length !== 1 ? "s" : ""} with online payment captured; payout pending
             </p>
           </div>
         </div>
@@ -304,34 +268,9 @@ export default function EarningsPage() {
           background: isBlocked ? "var(--danger-tint)" : "var(--bg-card)",
           boxShadow: isBlocked ? "0 0 0 1px var(--danger)" : "var(--shadow-card)",
         }}>
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[11px] font-bold" style={{ color: "var(--text-1)" }}>Payout Breakdown</p>
-            <span className="text-[9px] font-bold px-2 py-0.5 rounded-full"
-                  style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>₹5/job</span>
-          </div>
-          <div className="space-y-2">
-            <div className="flex justify-between items-center">
-              <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Gross Earnings</span>
-              <span className="text-[13px] font-bold" style={{ color: "var(--success)", fontFamily: "'JetBrains Mono', monospace" }}>
-                ₹{totalEarnings.toLocaleString("en-IN")}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Kaizy Commission ({totalJobs} x ₹5)</span>
-              <span className="text-[13px] font-bold" style={{ color: "var(--danger)", fontFamily: "'JetBrains Mono', monospace" }}>
-                -₹{commissionTotal}
-              </span>
-            </div>
-            <div style={{ borderTop: "1px dashed var(--border-1)", paddingTop: 8 }}>
-              <div className="flex justify-between items-center">
-                <span className="text-[12px] font-bold" style={{ color: "var(--text-1)" }}>Net Payout</span>
-                <span className="text-[16px] font-black" style={{ color: "var(--brand)", fontFamily: "'JetBrains Mono', monospace" }}>
-                  ₹{Math.max(0, totalEarnings - commissionTotal).toLocaleString("en-IN")}
-                </span>
-              </div>
-            </div>
-          </div>
-
+          <div className="flex items-center justify-between mb-3"><p className="font-bold">Recorded commission</p><Link className="underline text-sm" href="/commission">View ledger</Link></div>
+          <p className="text-xl font-bold">{commissionTotal===null?"Unavailable":"₹"+commissionTotal.toLocaleString("en-IN")}</p>
+          <p className="text-xs mt-2" style={{color:"var(--text-3)"}}>All recorded commission entries. Earnings above use recorded booking amounts; commission is not deducted twice.</p>
           {/* Pending commission warning */}
           {commissionPending > 0 && (
             <div className="mt-3 rounded-lg p-2.5 flex items-center gap-2" style={{
@@ -346,7 +285,7 @@ export default function EarningsPage() {
                   }
                 </p>
                 <p className="text-[9px]" style={{ color: "var(--text-3)" }}>
-                  {isBlocked ? "Clear dues to accept new jobs" : "Auto-deducted from next UPI payout"}
+                  {isBlocked ? "Clear dues to accept new jobs" : "Check your commission ledger"}
                 </p>
               </div>
             </div>

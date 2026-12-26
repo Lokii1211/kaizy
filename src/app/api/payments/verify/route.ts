@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Payment verification failed' }, { status: 400 });
     }
     const dummy = isDummyOrderId(orderId);
+    if(dummy!==(mode==='dummy'))return NextResponse.json({success:false,error:'Payment mode mismatch'},{status:409});
 
     // Bind payment to THIS booking's order + payer; block replay of a
     // valid signature against another booking, and double-crediting.
@@ -60,15 +61,16 @@ export async function POST(req: NextRequest) {
     if (!existing.razorpay_order_id || existing.razorpay_order_id !== orderId) {
       return NextResponse.json({ success: false, error: 'Order does not match this booking' }, { status: 400 });
     }
+    if(existing.checkout_mode && existing.checkout_mode!==mode)return NextResponse.json({success:false,error:'Payment mode changed'},{status:409});
     if (existing.payment_status === 'captured') {
       if (existing.razorpay_payment_id === paymentId) {
-        return NextResponse.json({ success: true, message: 'Payment already verified' });
+        return NextResponse.json({ success: true, message: 'Payment already verified',mode,testMode:mode!=='live' });
       }
       return NextResponse.json({ success: false, error: 'Booking already paid' }, { status: 409 });
     }
 
     if(existing.checkout_mode && existing.checkout_mode!==mode)return NextResponse.json({success:false,error:"Payment mode changed"},{status:409});
-    if(!["completed","confirmed"].includes(existing.status))return NextResponse.json({success:false,error:"Job must be complete"},{status:409});
+    if(existing.status!=="completed")return NextResponse.json({success:false,error:"Job must be complete"},{status:409});
     if (!dummy) {
       try {
         if (!await hasCapturedPayment(paymentId, orderId, Number(existing.total_amount))) {
@@ -98,10 +100,13 @@ export async function POST(req: NextRequest) {
 
     // Test and dummy checkouts never create real earnings or payment notifications.
     if (mode === 'live' && !dummy) {
+      const gross=Number(booking.total_amount);
+      const net=booking.net_to_worker==null?gross-Math.max(0,Number(booking.platform_fee||0)):Number(booking.net_to_worker);
+      if(!Number.isFinite(net)||net<0||net>gross)return NextResponse.json({success:true,earningsPending:true,mode,testMode:false,message:'Payment recorded. Earnings reconciliation pending. Do not pay again.'});
       const { error: ledgerError } = await supabaseAdmin.from('earnings').insert({
         worker_id: booking.worker_id,
         booking_id: bookingId,
-        amount: booking.net_to_worker,
+        amount: net,
         type: 'job_payment',
         status: 'pending',
       });
@@ -115,7 +120,7 @@ export async function POST(req: NextRequest) {
           booking.worker_id, 'PAYMENT_RECEIVED',
           'Booking payment recorded',
           'Check your earnings for the pending amount.',
-          { bookingId, amount: booking.net_to_worker }
+          { bookingId, amount: net }
         ).catch(() => console.error('[payments/verify] notification failed', bookingId));
       }
     }

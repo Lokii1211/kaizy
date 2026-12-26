@@ -22,25 +22,12 @@ export async function GET(req: NextRequest) {
 
     const supabaseAdmin = getSupabase();
     const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    const todayStart=new Date(new Date(now.getTime()+19800000).toISOString().slice(0,10)+"T00:00:00+05:30").toISOString();
     const weekStart = new Date(now.getTime() - 7 * 86400000).toISOString();
     const monthStart = new Date(now.getTime() - 30 * 86400000).toISOString();
 
     // Parallel queries
-    const [
-      { count: totalUsers },
-      { count: totalWorkers },
-      { count: totalHirers },
-      { count: onlineWorkers },
-      { count: totalBookings },
-      { count: todayBookings },
-      { count: weekBookings },
-      { count: completedBookings },
-      { count: pendingBookings },
-      { count: cancelledBookings },
-      { data: commissionData },
-      { data: recentBookings },
-    ] = await Promise.all([
+    const results = await Promise.all([
       supabaseAdmin.from('users').select('*', { count: 'exact', head: true }),
       supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).eq('user_type', 'worker'),
       supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).eq('user_type', 'hirer'),
@@ -55,6 +42,21 @@ export async function GET(req: NextRequest) {
       supabaseAdmin.from('bookings').select('id, status, created_at, total_amount').order('created_at', { ascending: false }).limit(10),
     ]);
 
+    if(results.some(r=>r.error))return NextResponse.json({success:false,error:"Stats unavailable"},{status:503});
+    const [
+      { count: totalUsers },
+      { count: totalWorkers },
+      { count: totalHirers },
+      { count: onlineWorkers },
+      { count: totalBookings },
+      { count: todayBookings },
+      { count: weekBookings },
+      { count: completedBookings },
+      { count: pendingBookings },
+      { count: cancelledBookings },
+      { data: commissionData },
+      { data: recentBookings },
+    ] = results;
     // Compute commission stats
     const commissions = commissionData || [];
     const totalCommission = commissions.reduce((sum, c) => sum + Number(c.amount || 0), 0);
@@ -67,6 +69,7 @@ export async function GET(req: NextRequest) {
         users: {
           total: totalUsers || 0,
           workers: totalWorkers || 0,
+          customers: totalHirers || 0,
           hirers: totalHirers || 0,
           workersOnline: onlineWorkers || 0,
         },

@@ -33,7 +33,7 @@ export default function AdminDashboard() {
       if (json.success && json.data) {
         setStats(json.data);
         setError(null);
-      } else if (res.status === 403) {
+      } else if ([401,403].includes(res.status)) {
         setError("forbidden");
       } else {
         setError("failed");
@@ -104,13 +104,13 @@ export default function AdminDashboard() {
   const s = stats;
 
   return (
-    <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
+    <div className="kaizy-workspace min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
       {/* Header */}
-      <div className="px-4 pt-4 pb-3" style={{ background: "linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)" }}>
+      <div className="px-4 pt-4 pb-3" style={{ background: "#092e25" }}>
         <div className="flex justify-between items-center mb-3">
           <div>
             <p className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>KAIZY ADMIN</p>
-            <h1 className="text-[20px] font-black text-white">Command Center 🎯</h1>
+            <h1 className="text-[20px] font-black text-white">Operations</h1>
           </div>
           <div className="flex gap-2">
             <button onClick={refresh} aria-label="Refresh data" className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
@@ -126,12 +126,12 @@ export default function AdminDashboard() {
 
         {/* Revenue Hero */}
         <div className="rounded-2xl p-4 text-center" style={{ background: "rgba(255,255,255,0.06)", backdropFilter: "blur(10px)", border: "1px solid rgba(255,255,255,0.08)" }}>
-          <p className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>THIS MONTH&apos;S REVENUE</p>
+          <p className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>RECORDED COMMISSION · LAST 30 DAYS</p>
           <p className="text-[36px] font-black" style={{ color: "#22C55E" }}>
             ₹{(s?.revenue.totalCommission || 0).toLocaleString("en-IN")}
           </p>
           <p className="text-[10px]" style={{ color: "var(--text-3)" }}>
-            {Math.round((s?.revenue.totalCommission || 0) / 5)} jobs × ₹5/job ·
+            ₹{(s?.revenue.paidCommission || 0).toLocaleString("en-IN")} paid ·
             <span style={{ color: "#F59E0B" }}> ₹{s?.revenue.pendingCommission || 0} pending</span>
           </p>
         </div>

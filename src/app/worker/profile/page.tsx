@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import {useI18n} from "@/components/I18nProvider";
 import WorkerShareCard from "@/components/WorkerShareCard";
 
 // ============================================================
@@ -31,14 +32,13 @@ function getBadges(user: UserProfile) {
     { id: "century", icon: "💪", label: "Century (100+ jobs)", earned: (user.total_jobs || 0) >= 100 },
     { id: "star", icon: "⭐", label: "Star Worker (4.5+ rating)", earned: (user.avg_rating || 0) >= 4.5 },
     { id: "elite", icon: "🏆", label: "Elite (500+ jobs, 4.8+)", earned: (user.total_jobs || 0) >= 500 && (user.avg_rating || 0) >= 4.8 },
-    { id: "speed", icon: "⚡", label: "Speed Demon", earned: (user.total_jobs || 0) >= 20 },
-    { id: "streak", icon: "🔥", label: "Hot Streak (7 in 7 days)", earned: (user.total_jobs || 0) >= 7 },
-    { id: "verified", icon: "✅", label: "Fully Verified", earned: !!(user.aadhaar_verified && user.bank_verified) },
+    { id: "verified", icon: "✅", label: "Verified identity and bank", earned: !!(user.aadhaar_verified && user.bank_verified) },
   ];
   return badges;
 }
 
 export default function KaizyPassPage() {
+  const {locale}=useI18n();const t=(en:string,ta:string)=>locale==="ta"?ta:en;
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [shareSuccess, setShareSuccess] = useState(false);
@@ -46,7 +46,7 @@ export default function KaizyPassPage() {
 
   useEffect(() => {
     fetch("/api/auth/me").then(r => r.json()).then(j => {
-      if (j.success && j.data) setUser({...j.data,...j.data.worker_profile,skill_verified:!!j.data.worker_profile?.cert_verified});
+      if (j.success && j.data?.user_type==="worker" && j.data.worker_profile) setUser({...j.data,...j.data.worker_profile,skill_verified:!!j.data.worker_profile?.cert_verified});
     }).catch(() => {}).finally(() => setLoading(false));
   }, []);
 
@@ -100,8 +100,9 @@ export default function KaizyPassPage() {
     );
   }
 
+  if(!user)return <div className="kaizy-workspace p-6"><p role="alert">{t("Worker profile unavailable. Sign in or retry.","பணியாளர் சுயவிவரம் கிடைக்கவில்லை. உள்நுழையவும் அல்லது மீண்டும் முயலவும்.")}</p><Link href="/login" className="block underline py-3">{t("Sign in","உள்நுழை")}</Link><button className="underline" onClick={()=>location.reload()}>{t("Retry","மீண்டும் முயலவும்")}</button></div>;
   return (
-    <div className="min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
+    <div className="kaizy-workspace min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
       {/* Header */}
       <div className="px-5 pt-5 pb-2 flex justify-between items-center">
         <Link href="/settings" aria-label="Go back"
@@ -110,7 +111,7 @@ export default function KaizyPassPage() {
           <span className="text-[14px]">←</span>
         </Link>
         <h1 className="text-[14px] font-black tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-          KaizyPass
+          {t("My worker profile","என் பணியாளர் சுயவிவரம்")}
         </h1>
         <button disabled={!kaizyId} onClick={handleShare} aria-label="Share KaizyPass"
                 className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"

@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     if (!hirerId || hirerId !== jwt.sub) {
       return NextResponse.json({ success: false, error: 'Forbidden: only the booking customer can pay' }, { status: 403 });
     }
-    if(!["completed","confirmed"].includes(booking.status) || !["pending","failed","order_created"].includes(booking.payment_status || "pending")){
+    if(booking.status!=="completed" || !["pending","failed","order_created"].includes(booking.payment_status || "pending")){
       return NextResponse.json({success:false,error:"Only unpaid completed jobs are eligible"},{status:409});
     }
     if (booking.payment_status === 'captured') {

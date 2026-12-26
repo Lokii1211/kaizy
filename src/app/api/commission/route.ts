@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import {summarizeCommissions} from '@/lib/commission-summary';
 
 // ═══════════════════════════════════════
 // COMMISSION LEDGER — Kaizy's ₹5/job Revenue Model
@@ -29,41 +30,30 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
 
+    if(!isAdmin && userPayload?.userType!=="worker")return NextResponse.json({success:false,error:"Workers only"},{status:403});
     // Fetch commission records
-    const { data: commissions } = await supabaseAdmin
+    const { data: commissions,error:ledgerError } = await supabaseAdmin
       .from('commissions')
       .select('*')
       .eq('worker_id', resolvedId)
       .order('created_at', { ascending: false });
 
-    const records = commissions || [];
-    const totalCommission = records.reduce((sum, c) => sum + Number(c.amount || 0), 0);
-    const totalPaid = records.filter(c => c.status === 'paid').reduce((sum, c) => sum + Number(c.amount || 0), 0);
-    const totalPending = records.filter(c => c.status === 'pending').reduce((sum, c) => sum + Number(c.amount || 0), 0);
-
-    // Check if worker should be blocked (unpaid >= ₹200 threshold)
-    const MAX_UNPAID_COMMISSION = 200;
-    const isBlocked = totalPending >= MAX_UNPAID_COMMISSION;
-
+    if(ledgerError)return NextResponse.json({success:false,error:"Commission ledger unavailable"},{status:503});
+    const records=commissions||[];
+    const summary=summarizeCommissions(records);
     return NextResponse.json({
       success: true,
       data: {
         records,
-        summary: {
-          totalCommission,
-          totalPaid,
-          totalPending,
-          commissionPerJob: COMMISSION_PER_JOB,
-          isBlocked,
-          blockReason: isBlocked ? `Pending commission ₹${totalPending} exceeds ₹${MAX_UNPAID_COMMISSION} limit. Clear dues via UPI to receive job alerts.` : null,
-          upiPayLink: isBlocked ? `upi://pay?pa=kaizy@icici&pn=Kaizy+Platform&am=${totalPending}&cu=INR&tn=Commission+Clearance+${resolvedId.slice(0, 8)}` : null,
-          totalJobs: records.length,
+        summary: {...summary,commissionPerJob:COMMISSION_PER_JOB,
+          blockReason:summary.isBlocked?"Pending commission limit reached. Contact support for verified settlement.":null,
+          upiPayLink:null,
         },
       },
     });
   } catch (error) {
     console.error('[commission GET error]', error);
-    return NextResponse.json({ success: true, data: { records: [], summary: { totalCommission: 0, totalPaid: 0, totalPending: 0, commissionPerJob: COMMISSION_PER_JOB, isBlocked: false, totalJobs: 0 } } });
+    return NextResponse.json({success:false,error:"Commission ledger unavailable"},{status:503});
   }
 }
 
@@ -76,7 +66,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { bookingId, jobAmount } = body;
+    const { bookingId } = body;
 
     if (!bookingId) {
       return NextResponse.json({ success: false, error: 'bookingId required' }, { status: 400 });
@@ -86,7 +76,7 @@ export async function POST(req: NextRequest) {
     // be a party to that booking. Body workerId is never trusted.
     const { data: booking } = await supabaseAdmin
       .from('bookings')
-      .select('worker_id, hirer_id, jobs(hirer_id)')
+      .select('worker_id, hirer_id, status,payment_status,checkout_mode,total_amount,platform_fee,jobs(hirer_id)')
       .eq('id', bookingId)
       .single();
     if (!booking?.worker_id) {
@@ -97,7 +87,12 @@ export async function POST(req: NextRequest) {
     if (userPayload.sub !== booking.worker_id && userPayload.sub !== bookingHirerId) {
       return NextResponse.json({ success: false, error: 'Forbidden: not your booking' }, { status: 403 });
     }
+    if(booking.status!=="completed"||booking.checkout_mode!=="cash"||booking.payment_status!=="captured"||!(Number(booking.total_amount)>0))return NextResponse.json({success:false,error:"Verified cash receipt required"},{status:409});
     const workerId = booking.worker_id;
+    const jobAmount=Number(booking.total_amount);
+    const fee=booking.platform_fee==null?NaN:Number(booking.platform_fee);
+    if(!Number.isFinite(fee)||fee<0||fee>jobAmount)return NextResponse.json({success:false,error:"Booking fee unavailable"},{status:409});
+    if(fee===0)return NextResponse.json({success:true,data:{amount:0,message:"No commission due"}});
 
     // Check if commission already recorded for this booking
     const { data: existing } = await supabaseAdmin
@@ -114,30 +109,29 @@ export async function POST(req: NextRequest) {
     // Insert commission record
     const { data: commission, error } = await supabaseAdmin
       .from('commissions')
-      .insert({
+      .upsert({
         worker_id: workerId,
         booking_id: bookingId,
-        amount: COMMISSION_PER_JOB,
-        job_amount: jobAmount || 0,
+        amount: fee,
+        job_amount: jobAmount,
         status: 'pending',
         created_at: new Date().toISOString(),
-      })
+      },{onConflict:'worker_id,booking_id',ignoreDuplicates:true})
       .select()
-      .single();
+      .maybeSingle();
 
     if (error) {
       console.error('[commission insert error]', error);
-      // Table might not exist yet — that's OK, we still process the booking
-      return NextResponse.json({ success: true, data: { message: 'Commission tracked (table pending setup)', amount: COMMISSION_PER_JOB } });
+      return NextResponse.json({success:false,error:'Commission could not be recorded'},{status:503});
     }
 
     return NextResponse.json({
       success: true,
       data: {
-        id: commission.id,
-        amount: COMMISSION_PER_JOB,
-        netPayout: (jobAmount || 0) - COMMISSION_PER_JOB,
-        message: `₹${COMMISSION_PER_JOB} Kaizy commission deducted`,
+        id: commission?.id,
+        amount: fee,
+        netPayout: jobAmount-fee,
+        message: "Commission recorded",
       },
     });
   } catch (error) {
@@ -164,21 +158,23 @@ export async function PATCH(req: NextRequest) {
 
     const now = new Date().toISOString();
 
-    if (commissionIds && commissionIds.length > 0) {
+    let result;
+    if (Array.isArray(commissionIds) && commissionIds.length > 0) {
       // Pay specific commissions
-      await supabaseAdmin
+      result=await supabaseAdmin
         .from('commissions')
         .update({ status: 'paid', paid_at: now })
-        .in('id', commissionIds);
+        .in('id', commissionIds).eq('worker_id',workerId).eq('status','pending');
     } else {
       // Pay ALL pending commissions for this worker
-      await supabaseAdmin
+      result=await supabaseAdmin
         .from('commissions')
         .update({ status: 'paid', paid_at: now })
         .eq('worker_id', workerId)
         .eq('status', 'pending');
     }
 
+    if(result.error)return NextResponse.json({success:false,error:'Settlement update failed'},{status:503});
     return NextResponse.json({
       success: true,
       data: { message: 'Commissions marked as paid', paidAt: now },
