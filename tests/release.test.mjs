@@ -144,8 +144,9 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   }
   const customer=client(),worker=client();
   for(const [actor,userType,phone] of [[worker,"worker","9000000001"],[customer,"hirer","9000000002"]]){
-    const details={name:"QA "+userType,userType,phone,email:userType+"@example.invalid",password:crypto.randomBytes(16).toString("hex")+"A1!",skills:["plumber"]};
+    const details={name:"QA "+userType,userType,phone,email:userType+"@example.invalid",password:crypto.randomBytes(16).toString("hex")+"A1!",skills:["plumber"],language:userType==="worker"?"ta":"xx"};
     await actor("auth/signup",details);
+    assert.equal(table("users").find(u=>u.user_type===userType).language,userType==="worker"?"ta":"en");
     const {password,email}=details;
     await actor("auth/logout",{});
     await actor("auth/profile",{name:"Logged out"},401);

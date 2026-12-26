@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
         password_hash: passwordHash,
         password_set_at: new Date().toISOString(),
         user_type: userType,
-        language: 'en',
+        language: body.language === 'ta' ? 'ta' : 'en',
         is_active: true,
       })
       .select("id,name,phone,user_type")

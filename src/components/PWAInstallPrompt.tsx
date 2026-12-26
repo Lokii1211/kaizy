@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import {usePathname} from "next/navigation";
 
 // ============================================================
 // PWA INSTALL PROMPT v10.0 — Stitch "Digital Artisan" Design
@@ -13,6 +14,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 import { useI18n } from "@/components/I18nProvider";
 export default function PWAInstallPrompt() {
+  const path=usePathname();
   const ta=useI18n().locale==="ta";
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showBanner, setShowBanner] = useState(false);
@@ -46,7 +48,7 @@ export default function PWAInstallPrompt() {
     localStorage.setItem("pwa-install-dismissed", "true");
   };
 
-  if (!showBanner || dismissed) return null;
+  if (!showBanner || dismissed || /^\/(login|register|recover|onboarding)(\/|$)/.test(path)) return null;
 
   return (
     <div className="fixed bottom-20 left-3 right-3 z-[60] animate-slide-up">

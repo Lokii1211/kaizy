@@ -1,7 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect,useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import AuthLanguagePicker from "@/components/AuthLanguagePicker";
+import {useI18n} from "@/components/I18nProvider";
+import {useAuth} from "@/stores/AuthStore";
 
 // ═══════════════════════════════════════════════════════
 // WORKER ONBOARDING — 6 Steps, saves everything to Supabase
@@ -20,6 +24,8 @@ const TRADES = [
   { key: "ac_repair", icon: "❄️", name: "AC Repair" },
   { key: "carpenter", icon: "🪚", name: "Carpenter" },
   { key: "painter", icon: "🎨", name: "Painter" },
+  { key:"mason",icon:"🧱",name:"Mason" },
+  { key:"locksmith",icon:"🔑",name:"Locksmith" },
 ];
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -45,6 +51,10 @@ interface WorkerPrice {
 
 export default function WorkerRegisterPage() {
   const router = useRouter();
+  const {locale}=useI18n(); const l=(en:string,ta:string)=>locale==="ta"?ta:en;
+  const {user,loading:authLoading}=useAuth();
+  const submitLock=useRef(false);
+  const tradeName=(key:string,name:string)=>locale==="ta"?({electrician:"மின் பணியாளர்",plumber:"பிளம்பர்",mechanic:"மெக்கானிக்",ac_repair:"ஏசி பழுது",carpenter:"தச்சர்",painter:"பெயிண்டர்",mason:"கொத்தனார்",locksmith:"பூட்டு பழுது"} as Record<string,string>)[key]||name:name;
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -75,17 +85,20 @@ export default function WorkerRegisterPage() {
   const [upiId, setUpiId] = useState("");
   const [bio, setBio] = useState("");
 
+  useEffect(()=>{if(user?.user_type==="worker"){setName(old=>old||user.name);setTrade(old=>old||user.trade||"");}},[user]);
+  useEffect(()=>{if(!authLoading&&!user)router.replace("/login?mode=signup&role=worker");},[authLoading,user,router]);
   // ── Load market prices when trade selected ──
   useEffect(() => {
     if (!trade) return;
-    setLoadingPrices(true);
+    let active=true;setWorkerPrices([]);setLoadingPrices(true);
     fetch(`/api/pricing/market?trade=${trade}`)
-      .then(r => r.json())
+      .then(async r=>{if(!r.ok)throw Error();return r.json();})
       .then(data => {
+        if(!active)return;
         const prices: MarketPrice[] = data.data || [];
         setMarketPrices(prices);
         setWorkerPrices(
-          prices.map(p => ({
+          prices.length?prices.map(p => ({
             trade: p.trade,
             problem_type: p.problem_type,
             display_name: p.display_name,
@@ -93,11 +106,12 @@ export default function WorkerRegisterPage() {
             price_max: String(p.price_max),
             market_min: p.price_min,
             market_max: p.price_max,
-          }))
+          })):[{trade,problem_type:"general_service",display_name:"General service",price_min:"",price_max:"",market_min:0,market_max:0}]
         );
       })
-      .catch(() => setMarketPrices([]))
-      .finally(() => setLoadingPrices(false));
+      .catch(() => {if(active){setMarketPrices([]);setWorkerPrices([{trade,problem_type:"general_service",display_name:"General service",price_min:"",price_max:"",market_min:0,market_max:0}]);}})
+      .finally(() => {if(active)setLoadingPrices(false);});
+    return ()=>{active=false;};
   }, [trade]);
 
   // ── Get GPS location ──
@@ -126,15 +140,16 @@ export default function WorkerRegisterPage() {
 
   // ── Validate pricing ──
   const validatePricing = () => {
+    if(loadingPrices||!workerPrices.length)return l("Set at least one service price","குறைந்தது ஒரு சேவைக்கான விலையை நிர்ணயிக்கவும்");
     for (const p of workerPrices) {
       const min = parseFloat(p.price_min);
       const max = parseFloat(p.price_max);
       const floorMin = p.market_min * 0.7;
       const ceilMax = p.market_max * 1.3;
 
-      if (isNaN(min) || isNaN(max)) return `Set prices for ${p.display_name}`;
-      if (min < floorMin) return `${p.display_name}: Min price can't be below ₹${Math.round(floorMin)}`;
-      if (max > ceilMax) return `${p.display_name}: Max price can't exceed ₹${Math.round(ceilMax)}`;
+      if (!Number.isFinite(min) || !Number.isFinite(max) || min<=0 || max<=0) return `Set prices for ${p.display_name}`;
+      if (p.market_min>0 && min < floorMin) return `${p.display_name}: Min price can't be below ₹${Math.round(floorMin)}`;
+      if (p.market_max>0 && max > ceilMax) return `${p.display_name}: Max price can't exceed ₹${Math.round(ceilMax)}`;
       if (min > max) return `${p.display_name}: Min should be less than Max`;
     }
     return null;
@@ -142,7 +157,10 @@ export default function WorkerRegisterPage() {
 
   // ── Submit ──
   const handleSubmit = async () => {
-    setSaving(true);
+    if(submitLock.current)return;
+    const pricingError=validatePricing();if(pricingError){setError(pricingError);return;}
+    if(!availDays.length||!availFrom||!availTo||availFrom===availTo){setError(l("Choose working days and hours","வேலை நாட்கள் மற்றும் நேரத்தை தேர்வு செய்யவும்"));return;}
+    submitLock.current=true;setSaving(true);
     setError("");
     try {
       const res = await fetch("/api/auth/register-worker", {
@@ -170,7 +188,7 @@ export default function WorkerRegisterPage() {
         }),
       });
       const json = await res.json();
-      if (json.success) {
+      if (res.ok && json.success) {
         setStep(7); // Success
         setTimeout(() => router.push("/dashboard/worker"), 2000);
       } else {
@@ -179,10 +197,12 @@ export default function WorkerRegisterPage() {
     } catch {
       setError("Network error");
     } finally {
-      setSaving(false);
+      submitLock.current=false;setSaving(false);
     }
   };
 
+  if(authLoading||!user)return <div className="kaizy-register p-5"><AuthLanguagePicker/><p role="status">{l("Checking account…","கணக்கை சரிபார்க்கிறது…")}</p></div>;
+  if(user.user_type!=="worker")return <div className="kaizy-register p-5"><AuthLanguagePicker/><p>{l("Worker account required","பணியாளர் கணக்கு தேவை")}</p><Link href="/dashboard/hirer">{l("Customer dashboard","வாடிக்கையாளர் முகப்பு")}</Link></div>;
   // ── Success screen ──
   if (step === 7) {
     return (
@@ -192,7 +212,7 @@ export default function WorkerRegisterPage() {
           <span className="text-white text-[40px]">✓</span>
         </div>
         <h1 className="text-[24px] font-black text-center" style={{ color: "var(--text-1)" }}>
-          Welcome to Kaizy, {name}! 🎉
+          {l("Welcome to Kaizy, "+name,"Kaizy-க்கு வரவேற்பு, "+name)}
         </h1>
         <p className="text-[13px] mt-2 text-center" style={{ color: "var(--text-2)" }}>
           {workerPrices.length} services priced · Ready to receive jobs
@@ -210,19 +230,20 @@ export default function WorkerRegisterPage() {
   };
 
   return (
-    <div className="min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
+    <div className="kaizy-register kaizy-workspace min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
       {/* Header */}
-      <div className="px-5 pt-12 pb-4">
+      <div className="px-5 pt-5 pb-4">
+        <div className="flex items-center justify-between gap-2 mb-5"><Link href="/dashboard/worker" className="font-bold">Kaizy</Link><AuthLanguagePicker/></div>
         <p className="text-[11px] font-bold uppercase tracking-widest mb-1" style={{ color: "var(--brand)" }}>
-          Worker Onboarding
+          {l("Worker Onboarding","பணியாளர் பதிவு")}
         </p>
         <h1 className="text-[22px] font-black" style={{ color: "var(--text-1)" }}>
-          {step === 1 && "Your Profile"}
-          {step === 2 && "Select Trade"}
-          {step === 3 && "Set Your Prices"}
-          {step === 4 && "Availability"}
-          {step === 5 && "Payment Setup"}
-          {step === 6 && "Review & Submit"}
+          {step === 1 && l("Your Profile","உங்கள் சுயவிவரம்")}
+          {step === 2 && l("Select Trade","தொழிலைத் தேர்வு செய்யவும்")}
+          {step === 3 && l("Set Your Prices","விலை நிர்ணயம்")}
+          {step === 4 && l("Availability","வேலை நேரம்")}
+          {step === 5 && l("Payment Setup","கட்டண விவரம்")}
+          {step === 6 && l("Review & Submit","சரிபார்த்து சமர்ப்பிக்கவும்")}
         </h1>
 
         {/* Progress */}
@@ -233,7 +254,7 @@ export default function WorkerRegisterPage() {
           ))}
         </div>
         <p className="text-[11px] mt-2" style={{ color: "var(--text-3)" }}>
-          Step {step} of {totalSteps}
+          {l(`Step ${step} of ${totalSteps}`,`படி ${step} / ${totalSteps}`)}
         </p>
       </div>
 
@@ -243,7 +264,7 @@ export default function WorkerRegisterPage() {
           <div className="space-y-4">
             <div>
               <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>
-                Full Name *
+                {l("Full Name *","முழுப் பெயர் *")}
               </label>
               <input
                 value={name}
@@ -251,7 +272,6 @@ export default function WorkerRegisterPage() {
                 className="w-full rounded-2xl px-4 py-4 text-[15px] font-semibold outline-none"
                 style={inputStyle}
                 placeholder="e.g. Raju Kumar"
-                autoFocus
               />
             </div>
 
@@ -261,7 +281,7 @@ export default function WorkerRegisterPage() {
               className="w-full rounded-2xl py-4 text-[14px] font-black mt-4 active:scale-[0.97] disabled:opacity-40"
               style={{ background: "var(--gradient-cta)", color: "#FFFFFF" }}
             >
-              Next → Select Trade
+              {l("Next → Select Trade","அடுத்து · தொழில் தேர்வு")}
             </button>
           </div>
         )}
@@ -273,7 +293,7 @@ export default function WorkerRegisterPage() {
               {TRADES.map(t => (
                 <button
                   key={t.key}
-                  onClick={() => setTrade(t.key)}
+                  aria-pressed={trade===t.key} onClick={() => setTrade(t.key)}
                   className="flex flex-col items-center gap-2 rounded-2xl p-5 active:scale-[0.96] transition-all"
                   style={{
                     background: trade === t.key ? "var(--brand-tint)" : "var(--bg-card)",
@@ -281,14 +301,14 @@ export default function WorkerRegisterPage() {
                   }}
                 >
                   <span className="text-[32px]">{t.icon}</span>
-                  <span className="text-[13px] font-bold" style={{ color: "var(--text-1)" }}>{t.name}</span>
+                  <span className="text-[13px] font-bold" style={{ color: "var(--text-1)" }}>{tradeName(t.key,t.name)}</span>
                 </button>
               ))}
             </div>
 
             <div>
               <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>
-                Experience (years)
+                {l("Experience (years)","அனுபவம் (ஆண்டுகள்)")}
               </label>
               <input
                 value={experience}
@@ -304,7 +324,7 @@ export default function WorkerRegisterPage() {
               <button onClick={() => setStep(1)}
                       className="flex-1 rounded-2xl py-4 text-[13px] font-bold"
                       style={{ background: "var(--bg-card)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
-                ← Back
+                {l("← Back","← பின்செல்")}
               </button>
               <button
                 onClick={() => { if (trade) { setStep(3); setError(""); } }}
@@ -312,7 +332,7 @@ export default function WorkerRegisterPage() {
                 className="flex-1 rounded-2xl py-4 text-[14px] font-black disabled:opacity-40"
                 style={{ background: "var(--gradient-cta)", color: "#FFFFFF" }}
               >
-                Next → Pricing
+                {l("Next → Pricing","அடுத்து · விலை")}
               </button>
             </div>
           </div>
@@ -340,7 +360,7 @@ export default function WorkerRegisterPage() {
                     💡 Set prices or use 1-tap standard market rates.
                   </p>
                   <button
-                    type="button"
+                    type="button" disabled={workerPrices.some(p=>!p.market_min||!p.market_max)}
                     onClick={() => {
                       const updated = workerPrices.map(p => ({
                         ...p,
@@ -352,7 +372,7 @@ export default function WorkerRegisterPage() {
                     className="text-[10px] font-extrabold px-3 py-1.5 rounded-xl active:scale-95 transition-transform shrink-0"
                     style={{ background: "var(--brand)", color: "#FFFFFF" }}
                   >
-                    ✨ Use Market Rates
+                    {l("Use market rates","சந்தை விலையைப் பயன்படுத்து")}
                   </button>
                 </div>
 
@@ -362,12 +382,12 @@ export default function WorkerRegisterPage() {
                       {p.display_name}
                     </p>
                     <p className="text-[10px] mb-3" style={{ color: "var(--text-3)" }}>
-                      Market rate: ₹{p.market_min} – ₹{p.market_max}
+                      {p.market_min>0?l("Market estimate","சந்தை மதிப்பீடு")+" ₹"+p.market_min+" – ₹"+p.market_max:l("Enter your own service price","உங்கள் சேவை விலையை உள்ளிடவும்")}
                     </p>
 
                     <div className="flex items-center gap-2">
-                      <div className="flex-1">
-                        <label className="text-[9px] font-bold block mb-1" style={{ color: "var(--text-3)" }}>MIN (₹)</label>
+                      <div className="flex-1 min-w-0">
+                        <label className="text-[9px] font-bold block mb-1" style={{ color: "var(--text-3)" }}>{l("MIN (₹)","குறைந்த (₹)")}</label>
                         <input
                           value={p.price_min}
                           onChange={e => {
@@ -381,8 +401,8 @@ export default function WorkerRegisterPage() {
                         />
                       </div>
                       <span className="text-[16px] font-bold mt-4" style={{ color: "var(--text-3)" }}>–</span>
-                      <div className="flex-1">
-                        <label className="text-[9px] font-bold block mb-1" style={{ color: "var(--text-3)" }}>MAX (₹)</label>
+                      <div className="flex-1 min-w-0">
+                        <label className="text-[9px] font-bold block mb-1" style={{ color: "var(--text-3)" }}>{l("MAX (₹)","அதிக (₹)")}</label>
                         <input
                           value={p.price_max}
                           onChange={e => {
@@ -405,7 +425,7 @@ export default function WorkerRegisterPage() {
               <button onClick={() => setStep(2)}
                       className="flex-1 rounded-2xl py-4 text-[13px] font-bold"
                       style={{ background: "var(--bg-card)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
-                ← Back
+                {l("← Back","← பின்செல்")}
               </button>
               <button
                 onClick={() => {
@@ -415,7 +435,7 @@ export default function WorkerRegisterPage() {
                 className="flex-1 rounded-2xl py-4 text-[14px] font-black"
                 style={{ background: "var(--gradient-cta)", color: "#FFFFFF" }}
               >
-                Next → Availability
+                {l("Next → Availability","அடுத்து · வேலை நேரம்")}
               </button>
             </div>
           </div>
@@ -427,12 +447,12 @@ export default function WorkerRegisterPage() {
             {/* Days */}
             <div>
               <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>
-                Available Days
+                {l("Available Days","வேலை நாட்கள்")}
               </label>
               <div className="flex flex-wrap gap-2">
                 {DAYS.map(d => (
                   <button
-                    key={d}
+                    key={d} aria-pressed={availDays.includes(d)}
                     onClick={() => setAvailDays(prev =>
                       prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d]
                     )}
@@ -452,12 +472,12 @@ export default function WorkerRegisterPage() {
             {/* Hours */}
             <div className="flex gap-3">
               <div className="flex-1">
-                <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>From</label>
+                <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>{l("From","தொடக்கம்")}</label>
                 <input type="time" value={availFrom} onChange={e => setAvailFrom(e.target.value)}
                        className="w-full rounded-2xl px-4 py-3 text-[14px] font-semibold outline-none" style={inputStyle} />
               </div>
               <div className="flex-1">
-                <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>To</label>
+                <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>{l("To","முடிவு")}</label>
                 <input type="time" value={availTo} onChange={e => setAvailTo(e.target.value)}
                        className="w-full rounded-2xl px-4 py-3 text-[14px] font-semibold outline-none" style={inputStyle} />
               </div>
@@ -472,7 +492,7 @@ export default function WorkerRegisterPage() {
               <div className="flex items-center gap-3">
                 <span className="text-[18px]">🌙</span>
                 <div>
-                  <p className="text-[13px] font-bold text-left" style={{ color: "var(--text-1)" }}>Night jobs (10pm–6am)</p>
+                  <p className="text-[13px] font-bold text-left" style={{ color: "var(--text-1)" }}>{l("Night jobs (10pm–6am)","இரவு வேலை (10 மணி–6 மணி)")}</p>
                   <p className="text-[10px]" style={{ color: "var(--text-3)" }}>1.5x higher rates</p>
                 </div>
               </div>
@@ -517,14 +537,14 @@ export default function WorkerRegisterPage() {
               <button onClick={() => setStep(3)}
                       className="flex-1 rounded-2xl py-4 text-[13px] font-bold"
                       style={{ background: "var(--bg-card)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
-                ← Back
+                {l("← Back","← பின்செல்")}
               </button>
               <button
-                onClick={() => { setStep(5); setError(""); }}
+                onClick={() => { if(!availDays.length||!availFrom||!availTo||availFrom===availTo){setError(l("Choose working days and hours","வேலை நாட்கள் மற்றும் நேரத்தை தேர்வு செய்யவும்"));return;}setStep(5); setError(""); }}
                 className="flex-1 rounded-2xl py-4 text-[14px] font-black"
                 style={{ background: "var(--gradient-cta)", color: "#FFFFFF" }}
               >
-                Next → Payment
+                {l("Next → Payment","அடுத்து · கட்டணம்")}
               </button>
             </div>
           </div>
@@ -540,7 +560,7 @@ export default function WorkerRegisterPage() {
             </div>
 
             <div>
-              <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>UPI ID *</label>
+              <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>{l("UPI ID *","UPI ஐடி *")}</label>
               <input
                 value={upiId}
                 onChange={e => setUpiId(e.target.value)}
@@ -555,7 +575,7 @@ export default function WorkerRegisterPage() {
 
             <div>
               <label className="text-[12px] font-bold block mb-2" style={{ color: "var(--text-2)" }}>
-                Short Bio (helps customers trust you)
+                {l("Short Bio (helps customers trust you)","உங்களைப் பற்றிய சிறு அறிமுகம்")}
               </label>
               <textarea
                 value={bio}
@@ -571,7 +591,7 @@ export default function WorkerRegisterPage() {
               <button onClick={() => setStep(4)}
                       className="flex-1 rounded-2xl py-4 text-[13px] font-bold"
                       style={{ background: "var(--bg-card)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
-                ← Back
+                {l("← Back","← பின்செல்")}
               </button>
               <button
                 onClick={() => {
@@ -581,7 +601,7 @@ export default function WorkerRegisterPage() {
                 className="flex-1 rounded-2xl py-4 text-[14px] font-black"
                 style={{ background: "var(--gradient-cta)", color: "#FFFFFF" }}
               >
-                Next → Review
+                {l("Next → Review","அடுத்து · சரிபார்ப்பு")}
               </button>
             </div>
           </div>
@@ -593,33 +613,33 @@ export default function WorkerRegisterPage() {
             {/* Summary card */}
             <div className="rounded-2xl p-5" style={{ background: "var(--bg-card)" }}>
               <p className="text-[11px] font-bold uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-                Your Profile
+                {l("Your Profile","உங்கள் சுயவிவரம்")}
               </p>
               <div className="space-y-2 text-[13px]">
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--text-3)" }}>Name</span>
+                  <span style={{ color: "var(--text-3)" }}>{l("Name","பெயர்")}</span>
                   <span className="font-bold" style={{ color: "var(--text-1)" }}>{name}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--text-3)" }}>Trade</span>
+                  <span style={{ color: "var(--text-3)" }}>{l("Trade","தொழில்")}</span>
                   <span className="font-bold" style={{ color: "var(--text-1)" }}>
                     {TRADES.find(t => t.key === trade)?.icon} {TRADES.find(t => t.key === trade)?.name}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--text-3)" }}>Experience</span>
+                  <span style={{ color: "var(--text-3)" }}>{l("Experience","அனுபவம்")}</span>
                   <span className="font-bold" style={{ color: "var(--text-1)" }}>{experience || "0"} years</span>
                 </div>
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--text-3)" }}>Services</span>
+                  <span style={{ color: "var(--text-3)" }}>{l("Services","சேவைகள்")}</span>
                   <span className="font-bold" style={{ color: "var(--brand)" }}>{workerPrices.length} priced</span>
                 </div>
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--text-3)" }}>Availability</span>
+                  <span style={{ color: "var(--text-3)" }}>{l("Availability","வேலை நேரம்")}</span>
                   <span className="font-bold" style={{ color: "var(--text-1)" }}>{availDays.length} days · {availFrom}–{availTo}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--text-3)" }}>Radius</span>
+                  <span style={{ color: "var(--text-3)" }}>{l("Radius","சேவை தொலைவு")}</span>
                   <span className="font-bold" style={{ color: "var(--text-1)" }}>{radius} km</span>
                 </div>
                 <div className="flex justify-between">
@@ -632,7 +652,7 @@ export default function WorkerRegisterPage() {
             {/* Pricing summary */}
             <div className="rounded-2xl p-5" style={{ background: "var(--bg-card)" }}>
               <p className="text-[11px] font-bold uppercase tracking-widest mb-3" style={{ color: "var(--text-3)" }}>
-                Your Pricing
+                {l("Your Pricing","உங்கள் விலைகள்")}
               </p>
               {workerPrices.map(p => (
                 <div key={p.problem_type} className="flex justify-between py-2 text-[12px]"
@@ -649,7 +669,7 @@ export default function WorkerRegisterPage() {
               <button onClick={() => setStep(5)}
                       className="flex-1 rounded-2xl py-4 text-[13px] font-bold"
                       style={{ background: "var(--bg-card)", color: "var(--text-2)", border: "1px solid var(--border-1)" }}>
-                ← Back
+                {l("← Back","← பின்செல்")}
               </button>
               <button
                 onClick={handleSubmit}
@@ -657,7 +677,7 @@ export default function WorkerRegisterPage() {
                 className="flex-1 rounded-2xl py-4 text-[14px] font-black active:scale-[0.97] disabled:opacity-60"
                 style={{ background: "var(--success)", color: "#fff", boxShadow: "0 8px 24px rgba(52,211,153,0.3)" }}
               >
-                {saving ? "Creating..." : "✓ Complete Registration"}
+                {saving ? l("Saving…","சேமிக்கிறது…") : l("Complete registration","பதிவை முடிக்கவும்")}
               </button>
             </div>
           </div>
@@ -665,7 +685,7 @@ export default function WorkerRegisterPage() {
 
         {/* Error display */}
         {error && (
-          <div className="mt-3 rounded-xl p-3 text-center" style={{ background: "var(--danger-tint)" }}>
+          <div role="alert" className="mt-3 rounded-xl p-3 text-center" style={{ background: "var(--danger-tint)" }}>
             <p className="text-[12px] font-bold" style={{ color: "var(--danger)" }}>{error}</p>
           </div>
         )}

@@ -1,430 +1,99 @@
 "use client";
+import {Suspense,useRef,useState} from "react";
+import Link from "next/link";
+import {useSearchParams} from "next/navigation";
+import {useI18n} from "@/components/I18nProvider";
+import AuthLanguagePicker from "@/components/AuthLanguagePicker";
+import {ArrowLeft,Eye,EyeOff,House,Wrench,LoaderCircle} from "lucide-react";
 
-import { useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
-import { useTheme } from "@/stores/ThemeStore";
-
-// ============================================================
-// KAIZY LOGIN — Mobile or email + password
-// Modes: login | signup (create password) | forgot (honest stub)
-// ============================================================
-
-type Mode = "login" | "signup" | "forgot";
-type Role = "worker" | "hirer"; // internal 'hirer' = Customer (label only changed)
-
-const WORKER_SKILLS = [
-  { key: "electrician", icon: "⚡", name: "Electrician" },
-  { key: "plumber", icon: "🔧", name: "Plumber" },
-  { key: "mechanic", icon: "🚗", name: "Mechanic" },
-  { key: "ac_repair", icon: "❄️", name: "AC Repair" },
-  { key: "carpenter", icon: "🪚", name: "Carpenter" },
-  { key: "mason", icon:"🧱", name:"Mason" },
-  { key: "locksmith", icon:"🔑", name:"Locksmith" },
-  { key: "painter", icon: "🎨", name: "Painter" },
+type Mode="login"|"signup";
+type Role="worker"|"hirer";
+const skillsList=[
+ ["electrician","Electrician","மின் பணியாளர்","⚡"],["plumber","Plumber","பிளம்பர்","🔧"],
+ ["mechanic","Mechanic","மெக்கானிக்","🚗"],["ac_repair","AC repair","ஏசி பழுது","❄️"],
+ ["carpenter","Carpenter","தச்சர்","🪚"],["mason","Mason","கொத்தனார்","🧱"],
+ ["locksmith","Locksmith","பூட்டு பழுது","🔑"],["painter","Painter","பெயிண்டர்","🎨"]
 ];
-
-function LoginContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { isDark } = useTheme();
-  const roleParam = searchParams.get("role");
-  const initialRole: Role = roleParam === "worker" ? "worker" : "hirer";
-  const [mode, setMode] = useState<Mode>(searchParams.get("mode") === "signup" ? "signup" : "login");
-  const [userType, setUserType] = useState<Role>(initialRole);
-  const [city, setCity] = useState("");
-  const [address, setAddress] = useState("");
-  const [skills, setSkills] = useState<string[]>([]);
-  const [serviceArea, setServiceArea] = useState("");
-  const [experienceYears, setExperienceYears] = useState("");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [useEmail,setUseEmail]=useState(false);
-  const phoneLogin=mode==="login" && !useEmail;
-  const [phone, setPhone] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
-  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
-  const phoneOk = /^[6-9]\d{9}$/.test(phone);
-  const passwordOk = password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password);
-  const canSubmit =
-    mode === "login"
-      ? (phoneLogin?phoneOk:emailOk) && password.length > 0
-      : mode === "signup"
-        ? name.trim().length > 0 && emailOk && phoneOk && passwordOk && password === confirm && (userType !== "worker" || skills.length > 0)
-        : emailOk;
-
-  const switchMode = (m: Mode) => {
-    setMode(m);setUseEmail(false);setPassword("");setConfirm("");setShowPassword(false);
-    setError("");
-    setNotice("");
-  };
-
-  const submit = async () => {
-    setError("");
-    setNotice("");
-    if (mode === "signup" && password !== confirm) {
-      setError("Passwords do not match");
-      return;
-    }
-    setLoading(true);
-    try {
-      const endpoint =
-        mode === "login"
-          ? "/api/auth/login"
-          : mode === "signup"
-            ? "/api/auth/signup"
-            : "/api/auth/forgot-password";
-      const payload =
-        mode === "login"
-          ? (phoneLogin ? {phone,password} : { email: email.trim(), password })
-          : mode === "signup"
-            ? {
-                name: name.trim(), email: email.trim(), phone, password, userType,
-                ...(userType === "hirer"
-                  ? { city: city.trim(), address: address.trim() }
-                  : { skills, serviceArea: serviceArea.trim(), experienceYears: parseInt(experienceYears) || 0 }),
-              }
-            : { email: email.trim() };
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        const redirect = searchParams.get("redirect");
-        const dest =
-          redirect && /^\/(?![\\/])/.test(redirect) && new URL(redirect,window.location.origin).origin===window.location.origin
-            ? redirect
-            : mode === "signup" && data.userType === "worker"
-              ? "/register/worker"
-              : data.userType === "worker"
-                ? "/dashboard/worker"
-                : "/dashboard/hirer";
-        window.location.replace(dest);
-      } else {
-        setError(data.error || "Something went wrong. Please try again.");
-      }
-    } catch {
-      setError("Network error. Check your connection.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const inputStyle: React.CSSProperties = {
-    background: isDark ? "var(--bg-lowest)" : "#F8F8F8",
-    border: "1.5px solid var(--border-2)",
-    color: isDark ? "var(--text-1)" : "#111",
-  };
-  const labelCls = "text-[10px] font-black uppercase tracking-widest mb-2 block";
-
-  return (
-    <div className="min-h-screen flex flex-col" style={{ background: isDark ? "var(--bg-lowest)" : "#FFFFFF" }}>
-      <div
-        className="relative flex-shrink-0 overflow-hidden flex flex-col items-center justify-center px-6 pt-10 pb-8"
-        style={{ minHeight: "32vh", background: "linear-gradient(160deg, #092e25, #18664c)" }}
-      >
-        <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full" style={{ background: "rgba(255,255,255,0.08)" }} />
-        <div className="absolute -bottom-12 -left-12 w-44 h-44 rounded-full" style={{ background: "rgba(255,255,255,0.06)" }} />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/kaizy-logo.png" alt="Kaizy" className="w-16 h-16 rounded-[18px] mb-3 shadow-xl relative z-10" />
-        <h1 className="text-[26px] font-black text-white leading-tight tracking-tight text-center relative z-10" style={{ fontFamily: "'Epilogue', sans-serif" }}>
-          {mode === "forgot"
-            ? "Forgot password"
-            : mode==="login" ? "Log in to Kaizy" : userType === "worker"
-              ? mode === "signup" ? "Join Kaizy as a Worker" : "Worker log in"
-              : mode === "signup" ? "Create Customer account" : "Customer log in"}
-        </h1>
-        <p className="text-[12px] font-semibold mt-1 text-white/80 text-center relative z-10">
-          {mode==="login"?"One login for customers and workers":userType === "worker" ? "Get jobs near you · Earn with Kaizy" : "Find workers near you"}
-        </p>
-        <div className="flex items-center justify-center gap-2 mt-4 relative z-10 flex-wrap">
-          {["⚡ Nearby jobs", "📍 Tamil Nadu", "🔐 Password login"].map(t => (
-            <span key={t} className="text-[9px] font-bold px-3 py-1 rounded-full text-white" style={{ background: "rgba(255,255,255,0.18)" }}>
-              {t}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <div
-        className="flex-1 flex flex-col rounded-t-[28px] px-6 pt-6 pb-8 -mt-5 relative z-10"
-        style={{ background: isDark ? "var(--bg-app)" : "#FFFFFF", boxShadow: "0 -4px 24px rgba(0,0,0,0.08)" }}
-      >
-        {mode !== "forgot" && (
-          <div className="grid grid-cols-2 gap-2 mb-5 rounded-[16px] p-1" style={{ background: "var(--bg-surface)" }}>
-            {(["login", "signup"] as Mode[]).map(m => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => switchMode(m)}
-                className="rounded-[12px] py-2.5 text-[12px] font-black active:scale-[0.98] transition-all"
-                style={{
-                  background: mode === m ? "var(--brand)" : "transparent",
-                  color: mode === m ? "#FFFFFF" : "var(--text-3)",
-                }}
-              >
-                {m === "login" ? "Log in" : "Sign up"}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {mode === "signup" && (
-          <>
-            <p className={labelCls} style={{ color: "var(--text-3)" }}>I am registering as</p>
-            <div className="grid grid-cols-2 gap-3 mb-5">
-              {([
-                { key: "hirer" as const, icon: "🏠", title: "Customer", sub: "Book a worker" },
-                { key: "worker" as const, icon: "👷", title: "Worker", sub: "Find jobs near me" },
-              ]).map(r => (
-                <button
-                  key={r.key}
-                  type="button"
-                  onClick={() => setUserType(r.key)}
-                  className="flex flex-col rounded-[20px] p-4 text-left active:scale-[0.97] transition-all"
-                  style={{
-                    background: userType === r.key ? (isDark ? "rgba(255,107,0,0.12)" : "rgba(255,107,0,0.06)") : "var(--bg-surface)",
-                    border: `2px solid ${userType === r.key ? "var(--brand)" : "transparent"}`,
-                  }}
-                >
-                  <span className="text-[28px] mb-1.5">{r.icon}</span>
-                  <span className="text-[13px] font-extrabold" style={{ color: "var(--text-1)" }}>{r.title}</span>
-                  <span className="text-[10px] font-medium" style={{ color: "var(--text-3)" }}>{r.sub}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-
-        {mode === "signup" && (
-          <>
-            <label className={labelCls} style={{ color: "var(--text-3)" }}>Full name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={e => { setName(e.target.value); setError(""); }}
-              className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
-              style={inputStyle}
-              placeholder="Your name"
-              autoComplete="name"
-            />
-
-            <label className={labelCls} style={{ color: "var(--text-3)" }}>Mobile Number</label>
-            <div className="flex items-center rounded-[18px] overflow-hidden mb-4" style={inputStyle}>
-              <span className="px-4 text-[14px] font-bold shrink-0" style={{ color: "var(--text-2)" }}>🇮🇳 +91</span>
-              <input
-                type="tel"
-                value={phone}
-                onChange={e => { setPhone(e.target.value.replace(/\D/g,"").replace(/^(?:91|0)(?=[6-9]\d{9}$)/,"")); setError(""); }}
-                className="min-w-0 flex-1 py-[15px] px-2 text-[16px] font-bold tracking-[0.08em] outline-none bg-transparent"
-                style={{ color: inputStyle.color, fontFamily: "'JetBrains Mono', monospace" }}
-                placeholder="98765 43210"
-                inputMode="numeric"
-                autoComplete="tel"
-              />
-              {phoneOk && <span className="pr-4 text-green-500 font-bold">✓</span>}
-            </div>
-
-            {userType === "hirer" ? (
-              <>
-                <label className={labelCls} style={{ color: "var(--text-3)" }}>City (optional)</label>
-                <input type="text" value={city} onChange={e => setCity(e.target.value)}
-                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
-                  style={inputStyle} placeholder="e.g. Coimbatore" autoComplete="address-level2" />
-                <label className={labelCls} style={{ color: "var(--text-3)" }}>Home address (optional)</label>
-                <input type="text" value={address} onChange={e => setAddress(e.target.value)}
-                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
-                  style={inputStyle} placeholder="House / street / area" autoComplete="street-address" />
-              </>
-            ) : (
-              <>
-                <label className={labelCls} style={{ color: "var(--text-3)" }}>Your skills (pick at least one)</label>
-                <div className="grid grid-cols-3 gap-2 mb-4">
-                  {WORKER_SKILLS.map(s => (
-                    <button key={s.key} type="button"
-                      onClick={() => setSkills(prev => prev.includes(s.key) ? prev.filter(k => k !== s.key) : [...prev, s.key])}
-                      className="rounded-[14px] py-2.5 text-[11px] font-extrabold active:scale-[0.97] transition-all"
-                      style={{
-                        background: skills.includes(s.key) ? "rgba(255,107,0,0.12)" : "var(--bg-surface)",
-                        border: `2px solid ${skills.includes(s.key) ? "var(--brand)" : "transparent"}`,
-                        color: "var(--text-1)",
-                      }}>
-                      {s.icon} {s.name}
-                    </button>
-                  ))}
-                </div>
-                <label className={labelCls} style={{ color: "var(--text-3)" }}>Service area / city</label>
-                <input type="text" value={serviceArea} onChange={e => { setServiceArea(e.target.value); setError(""); }}
-                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
-                  style={inputStyle} placeholder="e.g. Kovaipudur, Coimbatore" />
-                <label className={labelCls} style={{ color: "var(--text-3)" }}>Experience (years)</label>
-                <input type="text" inputMode="numeric" value={experienceYears}
-                  onChange={e => setExperienceYears(e.target.value.replace(/\D/g, "").slice(0, 2))}
-                  className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-2"
-                  style={inputStyle} placeholder="e.g. 5" />
-                <p className="text-[10px] font-medium mb-4" style={{ color: "var(--text-3)" }}>
-                  After sign up: set your prices, availability and UPI for payments. ID/KYC verification is completed in onboarding before you go live.
-                </p>
-              </>
-            )}
-          </>
-        )}
-
-        {phoneLogin ? <>
-          <label htmlFor="login-phone" className={labelCls} style={{color:"var(--text-2)"}}>Mobile number</label>
-          <div className="flex items-center rounded-[18px] overflow-hidden mb-2" style={inputStyle}>
-            <span className="pl-4 pr-3 border-r font-bold shrink-0">+91</span>
-            <input id="login-phone" name="username" type="tel" autoComplete="username" inputMode="tel"
-              value={phone} placeholder="10-digit number" autoFocus
-              onChange={e=>{setPhone(e.target.value.replace(/\D/g,"").replace(/^(?:91|0)(?=[6-9]\d{9}$)/,""));setError("");}}
-              className="min-w-0 flex-1 py-4 px-3 text-base font-semibold outline-none bg-transparent" />
-          </div>
-          {phone.length>=10 && !phoneOk && <p role="alert" className="text-sm text-red-600">Enter a valid 10-digit Indian mobile number.</p>}
-        </> : <>
-        <label htmlFor="login-email" className={labelCls} style={{ color: "var(--text-3)" }}>Email</label>
-        <input
-          id="login-email" type="email"
-          value={email}
-          onChange={e => { setEmail(e.target.value); setError(""); }}
-          className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-4"
-          style={inputStyle}
-          placeholder="you@example.com"
-          autoComplete={mode==="login"?"username":"email"}
-          autoFocus={mode === "login"}
-        />
-
-        </>}
-        {mode==="login" && <button type="button" className="block mb-3 py-2 underline text-sm font-semibold"
-            onClick={()=>{setUseEmail(!useEmail);setError("");setShowPassword(false);setPassword("");}}>
-            {useEmail?"Use mobile number instead":"Use email instead"}
-        </button>}
-        {mode !== "forgot" && (
-          <>
-            <label htmlFor="login-password" className={labelCls} style={{ color: "var(--text-3)" }}>
-              {mode === "signup" ? "Create password" : "Password"}
-            </label>
-            <div className="flex items-center rounded-[18px] overflow-hidden mb-2" style={inputStyle}>
-              <input
-                id="login-password" type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={e => { setPassword(e.target.value); setError(""); }}
-                onKeyDown={e => { if (e.key === "Enter" && canSubmit && !loading) submit(); }}
-                className="min-w-0 flex-1 py-[15px] px-4 text-[16px] font-bold outline-none bg-transparent"
-                style={{ color: inputStyle.color }}
-                placeholder={mode === "signup" ? "Min 8 characters, letter + number" : "Your password"}
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                onClick={() => setShowPassword(s => !s)}
-                className="pr-4 text-[11px] font-black shrink-0"
-                style={{ color: "var(--brand)" }}
-              >
-                {showPassword ? "HIDE" : "SHOW"}
-              </button>
-            </div>
-            {mode === "signup" && password.length > 0 && !passwordOk && (
-              <p className="text-[10px] font-bold mb-2" style={{ color: "var(--text-3)" }}>
-                At least 8 characters with one letter and one number.
-              </p>
-            )}
-          </>
-        )}
-
-        {mode === "signup" && (
-          <>
-            <label className={`${labelCls} mt-2`} style={{ color: "var(--text-3)" }}>Confirm password</label>
-            <input
-              type={showPassword ? "text" : "password"}
-              value={confirm}
-              onChange={e => { setConfirm(e.target.value); setError(""); }}
-              className="w-full rounded-[18px] py-[15px] px-4 text-[15px] font-bold outline-none mb-2"
-              style={inputStyle}
-              placeholder="Repeat password"
-              autoComplete="new-password"
-            />
-            {confirm.length > 0 && password !== confirm && (
-              <p className="text-[10px] font-bold mb-2" style={{ color: "var(--danger)" }}>Passwords do not match</p>
-            )}
-          </>
-        )}
-
-        {error && (
-          <p role="alert" className="text-[11px] font-bold mb-2 mt-2" style={{ color: "var(--danger)" }}>{error}</p>
-        )}
-        {notice && (
-          <p className="text-[11px] font-bold mb-2 mt-2" style={{ color: "var(--success)" }}>{notice}</p>
-        )}
-
-        <button
-          type="button"
-          onClick={submit}
-          disabled={loading || !canSubmit}
-          className="w-full rounded-[16px] py-4 text-[14px] font-black active:scale-[0.97] disabled:opacity-40 transition-all shadow-md mt-4"
-          style={{
-            background: canSubmit ? "var(--gradient-cta)" : "var(--bg-elevated)",
-            color: canSubmit ? "#FFFFFF" : "var(--text-3)",
-            boxShadow: canSubmit ? "var(--shadow-brand)" : "none",
-          }}
-        >
-          {loading
-            ? "Please wait..."
-            : mode === "login"
-              ? "Log in →"
-              : mode === "signup"
-                ? userType === "worker" ? "Create Worker account →" : "Create Customer account →"
-                : "Reset password"}
-        </button>
-
-        {mode === "login" && (
-          <button
-            type="button"
-            onClick={() => router.push("/recover")}
-            className="text-[11px] font-bold mt-4 self-center"
-            style={{ color: "var(--brand)" }}
-          >
-            Forgot password or using an older account?
-          </button>
-        )}
-        {mode === "forgot" && (
-          <>
-            <p className="text-[10px] font-medium mt-3 text-center" style={{ color: "var(--text-3)" }}>
-              Password reset by email is coming soon. Until then, contact Kaizy support to reset your password.
-            </p>
-            <button
-              type="button"
-              onClick={() => switchMode("login")}
-              className="text-[11px] font-bold mt-3 self-center"
-              style={{ color: "var(--brand)" }}
-            >
-              ← Back to log in
-            </button>
-          </>
-        )}
-
-        <p className="text-xs leading-6 text-center mt-auto pt-6" style={{ color: "var(--text-3)" }}>
-          By continuing you agree to Kaizy&apos;s{" "}
-          <a className="underline font-semibold" href="/terms">Terms of Service</a> and{" "}
-          <a className="underline font-semibold" href="/privacy">Privacy Policy</a>
-        </p>
-      </div>
+function LoginContent(){
+ const params=useSearchParams();
+ const {locale}=useI18n();
+ const t=(en:string,ta:string)=>locale==="ta"?ta:en;
+ const [mode,setMode]=useState<Mode>(params.get("mode")==="signup"?"signup":"login");
+ const [role,setRole]=useState<Role>(params.get("role")==="worker"?"worker":"hirer");
+ const [useEmail,setUseEmail]=useState(false),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[name,setName]=useState("");
+ const [password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[visible,setVisible]=useState(false);
+ const [city,setCity]=useState(""),[address,setAddress]=useState(""),[skills,setSkills]=useState<string[]>([]),[serviceArea,setServiceArea]=useState(""),[experience,setExperience]=useState("");
+ const [loading,setLoading]=useState(false),[error,setError]=useState("");
+ const inFlight=useRef(false);
+ const signup=mode==="signup",worker=role==="worker";
+ const phoneOk=/^[6-9]\d{9}$/.test(phone),emailOk=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()),passwordOk=password.length>=8&&/[A-Za-z]/.test(password)&&/\d/.test(password);
+ const canSubmit=signup?name.trim()&&phoneOk&&emailOk&&passwordOk&&password===confirm&&(!worker||skills.length>0):(useEmail?emailOk:phoneOk)&&password.length>0;
+ function switchMode(next:Mode){if(loading)return;setMode(next);setUseEmail(false);setPassword("");setConfirm("");setVisible(false);setError("");}
+ function changePhone(value:string){setPhone(value.replace(/\D/g,"").replace(/^(?:91|0)(?=[6-9]\d{9}$)/,"").slice(0,10));setError("");}
+ async function submit(e:React.FormEvent<HTMLFormElement>){
+   e.preventDefault();if(!canSubmit||inFlight.current)return;
+   inFlight.current=true;setLoading(true);setError("");
+   try{
+     const body=signup?{name:name.trim(),phone,email:email.trim(),password,userType:role,language:locale==="ta"?"ta":"en",...(worker?{skills,serviceArea:serviceArea.trim(),experienceYears:Number(experience)||0}:{city:city.trim(),address:address.trim()})}:useEmail?{email:email.trim(),password}:{phone,password};
+     const res=await fetch(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+     const data=await res.json().catch(()=>({}));
+     if(!res.ok||!data.success){
+       setError(locale==="ta"?(res.status===401?"மொபைல் எண் அல்லது கடவுச்சொல் தவறாக உள்ளது.":res.status===409?"இந்த கணக்கு ஏற்கனவே உள்ளது. உள்நுழையவும் அல்லது கணக்கை மீட்டெடுக்கவும்.":res.status===429?"பல முறை முயற்சி செய்துள்ளீர்கள். சிறிது நேரம் கழித்து முயலவும்.":"உங்கள் விவரங்களைச் சரிபார்த்து மீண்டும் முயலவும்."):(data.error||"Please check your details and try again."));return;
+     }
+     const redirect=params.get("redirect");
+     const safe=redirect&&/^\/(?![\\/])/.test(redirect)&&new URL(redirect,window.location.origin).origin===window.location.origin;
+     window.location.replace(safe?redirect:signup&&data.userType==="worker"?"/register/worker":data.userType==="worker"?"/dashboard/worker":"/dashboard/hirer");
+   }catch{setError(t("Network error. Check your connection and try again.","இணைப்பு பிழை. இணையத்தைச் சரிபார்த்து மீண்டும் முயலவும்."));}
+   finally{inFlight.current=false;setLoading(false);}
+ }
+ const label=(id:string,en:string,ta:string)=><label htmlFor={id}>{t(en,ta)}</label>;
+ return <div className="kaizy-auth" lang={locale==="ta"?"ta":"en"}>
+  <header className="kaizy-auth-top"><Link href="/" className="kaizy-auth-back" aria-label={t("Back to home","முகப்புக்கு திரும்பு")}><ArrowLeft size={20}/><img src="/kaizy-logo.png" alt="" width="34" height="34"/><b>Kaizy</b></Link><AuthLanguagePicker/></header>
+  <div className="kaizy-auth-layout">
+   <aside className="kaizy-auth-hero">
+     <p className="kaizy-auth-eyebrow">{t("Local services · Tamil Nadu","உள்ளூர் சேவைகள் · தமிழ்நாடு")}</p>
+     <h1>{signup?t("Join your neighbourhood network","உங்கள் உள்ளூர் சேவை வலையமைப்பில் இணையுங்கள்"):t("Help is closer than you think.","உதவி உங்கள் அருகிலேயே.")}</h1>
+     <p>{t("Find skilled workers or discover new jobs near you.","திறமையான பணியாளர்களையும் அருகிலுள்ள வேலைகளையும் கண்டறியுங்கள்.")}</p>
+     <img src="/oor.svg" alt="" className="kaizy-auth-art"/>
+   </aside>
+   <section className="kaizy-auth-panel" aria-label={t("Account","கணக்கு")}>
+    <div className="kaizy-auth-tabs" role="group" aria-label={t("Account action","கணக்கு செயல்பாடு")}>
+     <button type="button" disabled={loading} aria-pressed={!signup} onClick={()=>switchMode("login")}>{t("Log in","உள்நுழை")}</button>
+     <button type="button" disabled={loading} aria-pressed={signup} onClick={()=>switchMode("signup")}>{t("Register","பதிவு செய்")}</button>
     </div>
-  );
+    <h2>{signup?t("Create your account","உங்கள் கணக்கை உருவாக்குங்கள்"):t("Welcome back","மீண்டும் வருக")}</h2>
+    <form onSubmit={submit} className="kaizy-auth-form">
+     {signup&&<>
+       <p className="kaizy-auth-label">{t("I am joining as","நான் இணைவது")}</p>
+       <div className="kaizy-auth-roles" role="group" aria-label={t("Account type","கணக்கு வகை")}>
+        <button type="button" aria-pressed={!worker} onClick={()=>setRole("hirer")}><House size={22}/><strong>{t("Customer","வாடிக்கையாளர்")}</strong><span>{t("Book a service","சேவையை பதிவு செய்")}</span></button>
+        <button type="button" aria-pressed={worker} onClick={()=>setRole("worker")}><Wrench size={22}/><strong>{t("Worker","பணியாளர்")}</strong><span>{t("Find nearby jobs","அருகில் வேலை தேடு")}</span></button>
+       </div>
+       {label("auth-name","Full name","முழுப் பெயர்")}<input id="auth-name" required autoComplete="name" value={name} onChange={e=>setName(e.target.value)} placeholder={t("Your name","உங்கள் பெயர்")}/>
+     </>}
+     {(signup||!useEmail)&&<>{label("auth-phone","Mobile number","மொபைல் எண்")}<div className="kaizy-auth-input"><span>+91</span><input id="auth-phone" name={signup?"phone":"username"} required type="tel" inputMode="tel" autoComplete={signup?"tel-national":"username"} value={phone} onChange={e=>changePhone(e.target.value)} placeholder="98765 43210" maxLength={16}/></div></>}
+     {(signup||useEmail)&&<>{label("auth-email","Email address","மின்னஞ்சல்")}<input id="auth-email" name={signup?"email":"username"} required type="email" inputMode="email" autoComplete={signup?"email":"username"} value={email} onChange={e=>{setEmail(e.target.value);setError("");}} placeholder="you@example.com"/></>}
+     {!signup&&<button type="button" className="kaizy-auth-link" disabled={loading} onClick={()=>{setUseEmail(v=>!v);setError("");}}>{useEmail?t("Use mobile number instead","மொபைல் எண்ணைப் பயன்படுத்தவும்"):t("Use email instead","மின்னஞ்சலைப் பயன்படுத்தவும்")}</button>}
+     {signup&&worker&&<>
+       <p className="kaizy-auth-label">{t("Choose at least one skill","குறைந்தது ஒரு திறனைத் தேர்வு செய்யவும்")}</p>
+       <div className="kaizy-auth-skills">{skillsList.map(([key,en,ta,icon])=><button type="button" key={key} aria-pressed={skills.includes(key)} onClick={()=>setSkills(old=>old.includes(key)?old.filter(k=>k!==key):[...old,key])}><span aria-hidden>{icon}</span> {t(en,ta)}</button>)}</div>
+       {label("auth-area","Service area / city (optional)","சேவை பகுதி / நகரம் (விருப்பம்)")}<input id="auth-area" value={serviceArea} onChange={e=>setServiceArea(e.target.value)} autoComplete="address-level2"/>
+       {label("auth-exp","Experience in years (optional)","அனுபவம் ஆண்டுகளில் (விருப்பம்)")}<input id="auth-exp" inputMode="numeric" value={experience} onChange={e=>setExperience(e.target.value.replace(/\D/g,"").slice(0,2))} placeholder="5"/>
+     </>}
+     {signup&&!worker&&<>
+       {label("auth-city","City (optional)","நகரம் (விருப்பம்)")}<input id="auth-city" value={city} onChange={e=>setCity(e.target.value)} autoComplete="address-level2"/>
+       {label("auth-address","Home address (optional)","வீட்டு முகவரி (விருப்பம்)")}<input id="auth-address" value={address} onChange={e=>setAddress(e.target.value)} autoComplete="street-address"/>
+     </>}
+     {label("auth-password",signup?"Create password":"Password",signup?"கடவுச்சொல் உருவாக்கவும்":"கடவுச்சொல்")}
+     <div className="kaizy-auth-input"><input id="auth-password" name="password" required type={visible?"text":"password"} autoComplete={signup?"new-password":"current-password"} value={password} onChange={e=>{setPassword(e.target.value);setError("");}}/><button type="button" onClick={()=>setVisible(v=>!v)} aria-label={visible?t("Hide password","கடவுச்சொல்லை மறை"):t("Show password","கடவுச்சொல்லை காட்டு")}>{visible?<EyeOff size={20}/>:<Eye size={20}/>}</button></div>
+     {signup&&<><p className="kaizy-auth-hint">{t("At least 8 characters, one letter and one number.","குறைந்தது 8 எழுத்துகள், ஓர் ஆங்கில எழுத்து மற்றும் ஓர் எண்.")}</p>{label("auth-confirm","Confirm password","கடவுச்சொல் உறுதி")}<input id="auth-confirm" required type={visible?"text":"password"} autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)}/>{confirm&&confirm!==password&&<p className="kaizy-auth-error" role="status">{t("Passwords do not match","கடவுச்சொற்கள் பொருந்தவில்லை")}</p>}</>}
+     {error&&<p role="alert" className="kaizy-auth-error">{error}</p>}
+     <button type="submit" disabled={loading||!canSubmit} className="kaizy-auth-submit">{loading?<><LoaderCircle size={18} className="animate-spin"/>{t("Please wait…","காத்திருக்கவும்…")}</>:signup?t("Create account","கணக்கை உருவாக்கு"):t("Log in","உள்நுழை")}</button>
+    </form>
+    {!signup&&<Link className="kaizy-auth-recover" href="/recover">{t("Forgot password or older account?","கடவுச்சொல் மறந்துவிட்டதா அல்லது பழைய கணக்கா?")}</Link>}
+    <p className="kaizy-auth-legal">{t("By continuing, you agree to the","தொடர்வதன் மூலம் நீங்கள் ஏற்றுக்கொள்வது")} <Link href="/terms">{t("Terms of Service","சேவை விதிமுறைகள்")}</Link> {t("and","மற்றும்")} <Link href="/privacy">{t("Privacy Policy","தனியுரிமைக் கொள்கை")}</Link>.</p>
+   </section>
+  </div>
+ </div>;
 }
-
-export default function LoginPage() {
-  return (
-    <Suspense fallback={null}>
-      <LoginContent />
-    </Suspense>
-  );
-}
+export default function LoginPage(){return <Suspense fallback={<div className="p-8" role="status">Kaizy…</div>}><LoginContent/></Suspense>;}

@@ -601,3 +601,50 @@ body, .theme-transition, .theme-transition * {
 .kwork-services>a{border:1px solid var(--border-1);box-shadow:none!important;min-height:88px}
 .kwork-services>a span{font-size:.75rem}
 @media(prefers-reduced-motion:reduce){.kaizy-workspace *{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* Kaizy account entry. Mobile-first, no fixed-height form or automatic keyboard. */
+.desktop-content-col:has(.kaizy-auth){max-width:1000px!important}
+.kaizy-auth{padding:clamp(12px,3vw,28px);max-width:100%;min-height:100dvh;background:var(--bg-app);color:var(--text-1)}
+.kaizy-auth-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px}
+.kaizy-auth-back{display:flex;align-items:center;gap:7px;font-size:1.15rem;min-height:44px;white-space:nowrap}
+.kaizy-auth-back img{border-radius:9px}
+.kaizy-lang{display:flex;align-items:center;gap:2px;border:1px solid var(--border-1);background:var(--bg-card);border-radius:13px;padding:3px;color:var(--text-1);width:max-content;max-width:100%}
+.kaizy-lang>svg{margin:0 4px;flex:none}
+.kaizy-lang button{font-size:clamp(.75rem,2.8vw,.875rem);font-weight:700;padding:8px;min-height:44px;border-radius:9px;white-space:nowrap}
+.kaizy-lang button[aria-pressed=true]{background:#092e25;color:#b9f66b}
+.kaizy-auth-layout{display:grid;gap:16px;min-width:0}
+.kaizy-auth-hero{position:relative;overflow:hidden;padding:20px 16px;background:#092e25;color:#fff;border-radius:24px;min-width:0}
+.kaizy-auth-hero h1{position:relative;font-size:clamp(1.45rem,5vw,2.65rem);font-weight:850;line-height:1.25;max-width:75%;margin:8px 0;color:#fff}
+.kaizy-auth-hero>p{position:relative;max-width:75%;font-size:.82rem;color:#f7f8f2;z-index:1}
+.kaizy-auth-hero .kaizy-auth-eyebrow{color:#b9f66b;font-weight:700}
+.kaizy-auth-art{position:absolute;right:-14px;bottom:0;width:29%;opacity:.9}
+.kaizy-auth-panel{min-width:0;border:1px solid var(--border-1);border-radius:24px;padding:clamp(14px,3vw,28px);background:var(--bg-card)}
+.kaizy-auth-panel h2{font-size:1.45rem;font-weight:800;margin:16px 0}
+.kaizy-auth-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:4px;background:var(--bg-surface);border-radius:14px}
+.kaizy-auth-tabs button{min-height:44px;font-weight:750;padding:8px;border-radius:11px}
+.kaizy-auth-tabs button[aria-pressed=true]{background:#092e25;color:#fff}
+.kaizy-auth-form{display:flex;flex-direction:column;gap:9px;min-width:0}
+.kaizy-auth-form label,.kaizy-auth-label{font-weight:700;font-size:.9rem;margin-top:5px;color:var(--text-1)}
+.kaizy-auth-form>input,.kaizy-auth-input{background:var(--bg-app);border:1px solid var(--border-2);color:var(--text-1);border-radius:14px;min-height:50px;font-size:16px;min-width:0;width:100%;padding:12px}
+.kaizy-auth-input{padding:0 12px;display:flex;align-items:center;gap:10px}
+.kaizy-auth-input input{background:transparent;color:var(--text-1);width:100%;min-width:0;flex:1;padding:13px 0;font-size:16px;border:0;outline:none}
+.kaizy-auth-input button{min-width:44px;min-height:44px;display:grid;place-items:center}
+.kaizy-auth-input span{white-space:nowrap;font-weight:700}
+.kaizy-auth-form input:focus-visible,.kaizy-auth button:focus-visible,.kaizy-auth-input:focus-within,.kaizy-lang button:focus-visible{outline:2px solid #59a638;outline-offset:2px}
+.kaizy-auth-roles,.kaizy-auth-skills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kaizy-auth-roles button,.kaizy-auth-skills button{padding:11px;border:1px solid var(--border-1);border-radius:14px;min-height:48px;text-align:left;overflow-wrap:anywhere}
+.kaizy-auth-roles button{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.kaizy-auth-roles button span,.kaizy-auth-hint{font-size:.77rem;color:var(--text-3)}
+.kaizy-auth-roles button[aria-pressed=true],.kaizy-auth-skills button[aria-pressed=true]{border:2px solid #58a044;background:var(--brand-tint)}
+.kaizy-auth-link,.kaizy-auth-recover{font-size:.875rem;text-align:left;text-decoration:underline;min-height:44px;display:flex;align-items:center;font-weight:700}
+.kaizy-auth-error{font-size:.85rem;border-radius:8px;padding:9px;background:var(--danger-tint);color:var(--danger)}
+.kaizy-auth-submit{margin-top:8px;display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:14px;background:#092e25;color:#b9f66b;font-weight:800;padding:12px}
+.kaizy-auth-submit:disabled{opacity:.55}
+.kaizy-auth-legal{margin-top:16px;font-size:.76rem;line-height:1.7;color:var(--text-3)}
+.kaizy-auth-legal a{text-decoration:underline}
+.kaizy-register input,.kaizy-register textarea,.kaizy-register select{font-size:16px!important;max-width:100%;min-width:0;scroll-margin-block:16px}
+.kaizy-register button{min-height:44px}
+.kaizy-register :is(button,input,select,textarea):focus-visible{outline:2px solid #59a638;outline-offset:2px}
+@media(min-width:760px){.kaizy-auth-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);align-items:start}.kaizy-auth-hero{min-height:440px;padding:32px}.kaizy-auth-art{width:82%;right:0}.kaizy-auth-hero h1,.kaizy-auth-hero>p{max-width:100%}}
+@media(max-width:355px){.kaizy-lang>svg{display:none}.kaizy-lang button{padding:6px}.kaizy-auth-back{gap:4px}.kaizy-auth-back>svg{width:16px}.kaizy-auth-hero h1{max-width:80%}}
+:lang(ta) .kaizy-auth h1,:lang(ta) .kaizy-auth h2,:lang(ta) .kaizy-register h1{letter-spacing:normal;line-height:1.55}
