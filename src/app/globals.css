@@ -565,7 +565,8 @@ body, .theme-transition, .theme-transition * {
  --shadow-brand:0 8px 22px #092e2524;
 }
 :root,.light{--bg-app:#f7f8f2;--text-1:#092e25;--border-1:#dbe4d9}
-.dark{--bg-app:#101916;--bg-surface:#192822;--border-1:#35493f;--text-1:#f7f8f2;--brand:#b9f66b}
+.dark{--bg-app:#101916;--bg-surface:#192822;--border-1:#35493f;--text-1:#f7f8f2;--brand:#15805d}
+.dark .kaizy-home{--brand:#b9f66b}
 .kaizy-home{font-family:var(--font-geist-sans,system-ui),"Noto Sans Tamil",sans-serif}
 .khero{background:#092e25 url(/oor.svg) right bottom/36% auto no-repeat;overflow:hidden}
 .khero>div:first-child{color:#b9f66b}
