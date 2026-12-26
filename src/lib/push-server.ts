@@ -1,5 +1,6 @@
 import "server-only";
 import { supabaseAdmin } from "./supabase";
+import {parseBrowserSubscription} from "./push-subscription";
 
 // ═══════════════════════════════════════════════════════
 // SERVER-ONLY push notification dispatch.
@@ -38,9 +39,9 @@ export async function sendPushNotification(userId: string, title: string, body: 
 
     if (!user?.fcm_token) return;
 
-    let subscription: { endpoint: string; keys: { p256dh: string; auth: string } };
+    let subscription;
     try {
-      subscription = JSON.parse(user.fcm_token);
+      subscription = parseBrowserSubscription(JSON.parse(user.fcm_token));
     } catch {
       console.error('[push] stored fcm_token is not valid JSON, skipping');
       return;
@@ -64,11 +65,15 @@ export async function sendPushNotification(userId: string, title: string, body: 
     if (!webPushConfigured) return;
 
     const webpush = (await import('web-push')).default;
-    await webpush.sendNotification(
+    try {await webpush.sendNotification(
       subscription,
       JSON.stringify({ title, body, url: url || '/', icon: '/icon-192.png' }),
       { timeout:3500, TTL:url==='/dashboard/worker'?40:3600, urgency:'high' }
-    );
+    );}catch(error:unknown){
+      const status=(error as {statusCode?:number})?.statusCode;
+      if(status===404||status===410)await supabaseAdmin.from('users').update({fcm_token:null}).eq('id',userId).eq('fcm_token',user.fcm_token);
+      else console.warn('[push] Delivery unavailable');
+    }
   } catch (error) {
     console.warn('[push] Notification unavailable');
   }

@@ -1,5 +1,5 @@
 "use client";
-import {subscribeToPush} from "@/lib/push";
+import {subscribeToPush,unsubscribeFromPush,isPushSupported} from "@/lib/push";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
@@ -73,6 +73,8 @@ export default function WorkerDashboardPage() {
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState(true);
   const [pushStatus,setPushStatus]=useState("");
+  const [pushBusy,setPushBusy]=useState(false);
+  const accepting=useRef(false);
   const [isOnline, setIsOnline] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -231,31 +233,45 @@ export default function WorkerDashboardPage() {
   useEffect(()=>{
     if(!currentUserId || !isOnline){setActiveJobAlert(null);return;}
     const controller=new AbortController();
-    let timer:ReturnType<typeof setTimeout>;
+    let timer:ReturnType<typeof setTimeout>,running=false,failures=0;
     async function refresh(){
+      if(controller.signal.aborted||running)return;
+      clearTimeout(timer);
+      if(!navigator.onLine){setAlertNotice("Offline. Waiting for connection…");return;}
+      running=true;
       try {
         const response=await fetch("/api/workers/alerts",{signal:controller.signal,cache:"no-store"});
         const result=await response.json();
         if(controller.signal.aborted) return;
         if(!response.ok || !result.success) throw Error();
+        failures=0;
         const next=result.data;
         const visible=next && next.secondsLeft>0 && next.id!==dismissed.current;
         setAlertNotice(result.locked?result.lockReason:visible?"New request received.":"Online and waiting for requests.");
         setActiveJobAlert(prev=>visible?(prev?.id===next.id?prev:next):null);
       } catch {
+        failures++;
         if(!controller.signal.aborted) setAlertNotice("Could not check requests. Retrying automatically…");
+      } finally {
+        running=false;
+        if(!controller.signal.aborted)timer=setTimeout(refresh,document.hidden?15000:Math.min(15000,2000*2**Math.min(failures,3)));
       }
-      if(!controller.signal.aborted)timer=setTimeout(refresh,2000);
     }
+    const wake=()=>{if(!document.hidden)refresh();};
+    const onPush=(event:MessageEvent)=>{if(event.data?.type==="KAIZY_PUSH")refresh();};
     refresh();
-    return ()=>{controller.abort();clearTimeout(timer);};
+    document.addEventListener("visibilitychange",wake);
+    window.addEventListener("online",wake);
+    navigator.serviceWorker?.addEventListener("message",onPush);
+    return ()=>{controller.abort();clearTimeout(timer);document.removeEventListener("visibilitychange",wake);window.removeEventListener("online",wake);navigator.serviceWorker?.removeEventListener("message",onPush);};
   },[currentUserId,isOnline]);
 
 
   // ── JOB ACCEPT / DECLINE HANDLERS ──
   const handleAcceptJob = useCallback(
     async (alertId: string) => {
-      if (!currentUserId || !activeJobAlert) return;
+      if (!currentUserId || !activeJobAlert || accepting.current) return;
+      accepting.current=true;
 
       try {
         const res = await fetch("/api/jobs/accept", {
@@ -308,14 +324,14 @@ export default function WorkerDashboardPage() {
           message: "Failed to accept. Check your connection.",
         });
         setActiveJobAlert(null);
-      }
+      } finally {accepting.current=false;}
     },
     [currentUserId, activeJobAlert, router]
   );
 
   const handleJobAlertAccept = useCallback(
     (alertId: string) => {
-      const hour = new Date().getHours();
+      const hour = Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",hourCycle:"h23"}).format(activeJobAlert?.scheduledFor?new Date(activeJobAlert.scheduledFor):new Date()));
       const isNightJob = hour >= 21 || hour < 6;
 
       if (isNightJob) {
@@ -326,13 +342,14 @@ export default function WorkerDashboardPage() {
 
       handleAcceptJob(alertId);
     },
-    [handleAcceptJob]
+    [handleAcceptJob,activeJobAlert?.scheduledFor]
   );
 
   const handleDeclineJob = useCallback((alertId: string) => {
     dismissed.current=alertId;
     setShowNightBriefing(false); setPendingAlertId(null);
     setActiveJobAlert(null);
+    fetch("/api/workers/alerts",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({alertId})}).then(r=>{if(!r.ok)throw Error();}).catch(()=>setAlertNotice("Could not sync declined request."));
   }, []);
 
   const displayName = (user?.name || "").split(" ")[0] || "Captain";
@@ -653,11 +670,17 @@ export default function WorkerDashboardPage() {
       <section className="mx-5 mb-6 p-5 rounded-2xl" style={{background:"var(--bg-card)"}} aria-live="polite">
         <h2 className="font-bold">{l("Job requests","வேலை கோரிக்கைகள்")}</h2>
         {isOnline && <div className="my-3">
-          <button className="rounded-xl py-3 px-4 font-bold bg-orange-500 text-black" onClick={async()=>{
-            setPushStatus("Checking notifications…");
-            const ok=await subscribeToPush();
-            setPushStatus(ok?"Job notifications enabled on this device.":"Push unavailable. Check browser permission or keep this dashboard open.");
-          }}>Enable SOS & job notifications</button>
+          <div className="flex flex-wrap gap-2">
+          <button disabled={pushBusy} className="rounded-xl py-3 px-4 font-bold text-white" style={{background:"var(--gradient-cta)"}} onClick={async()=>{
+            setPushBusy(true);setPushStatus(l("Checking notifications…","அறிவிப்புகளைச் சரிபார்க்கிறது…"));
+            try{
+              if(!isPushSupported()){setPushStatus(l("Install Kaizy to your home screen on iPhone, or use a supported browser.","iPhone முகப்புத் திரையில் Kaizy நிறுவவும் அல்லது ஆதரிக்கும் உலாவியைப் பயன்படுத்தவும்."));return;}
+              const ok=await subscribeToPush();
+              setPushStatus(ok?l("Job notifications enabled on this device.","இந்தச் சாதனத்தில் வேலை அறிவிப்புகள் இயக்கப்பட்டன."):l("Push unavailable. Check notification permission or keep this page open.","அறிவிப்பு அனுமதியைச் சரிபார்க்கவும் அல்லது இந்தப் பக்கத்தைத் திறந்து வைக்கவும்."));
+            }finally{setPushBusy(false);}
+          }}>{l("Enable SOS & job notifications","SOS மற்றும் வேலை அறிவிப்புகளை இயக்கு")}</button>
+          <button disabled={pushBusy} className="rounded-xl px-3 border text-sm" onClick={async()=>{setPushBusy(true);try{const ok=await unsubscribeFromPush();setPushStatus(ok?l("Notifications disabled.","அறிவிப்புகள் முடக்கப்பட்டன."):l("Could not disable. Try again.","முடக்க முடியவில்லை. மீண்டும் முயலவும்."));}finally{setPushBusy(false);}}}>{l("Disable","முடக்கு")}</button>
+          </div>
           <p className="text-sm mt-2" role="status">{pushStatus}</p>
         </div>}
         <p className="text-sm mt-2">{isOnline ? alertNotice : "Go online to receive requests near your location."}</p>

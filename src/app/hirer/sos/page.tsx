@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {useI18n} from "@/components/I18nProvider";
@@ -43,6 +43,7 @@ export default function HirerSosPage() {
   const [gpsError, setGpsError] = useState(false);
   const [tradeEtas, setTradeEtas] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
+  const dispatching=useRef(false);
   const [noWorkersModal, setNoWorkersModal] = useState(false);
   const [dispatchError, setDispatchError] = useState("");
 
@@ -119,13 +120,14 @@ export default function HirerSosPage() {
 
   // ── 3. DISPATCH SOS ACTION ──
   const handleFindHelpNow = async () => {
-    if (lat === null || lng === null || loading) return;
+    if (lat === null || lng === null || loading || dispatching.current) return;
     setDispatchError("");
     if (!address.trim()) {
       setGpsError(true);
       return;
     }
 
+    dispatching.current=true;
     setLoading(true);
 
     try {
@@ -156,6 +158,7 @@ export default function HirerSosPage() {
     } catch {
       setDispatchError("Could not confirm dispatch. Check your jobs before retrying.");
     } finally {
+      dispatching.current=false;
       setLoading(false);
     }
   };

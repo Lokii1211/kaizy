@@ -6,7 +6,7 @@
 
 /** Check if this browser supports the Push API */
 export function isPushSupported(): boolean {
-  return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window;
+  return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
 
 /** Convert a base64 (URL-safe) VAPID key string into the Uint8Array applicationServerKey expects */
@@ -83,17 +83,15 @@ export async function unsubscribeFromPush(): Promise<boolean> {
     const registration = await Promise.race([navigator.serviceWorker.ready,new Promise<never>((_,reject)=>setTimeout(()=>reject(Error("Service worker not ready")),8000))]);
     const subscription = await registration.pushManager.getSubscription();
 
-    if (subscription) {
-      await subscription.unsubscribe();
-    }
+    if (subscription && !(await subscription.unsubscribe())) return false;
 
-    await fetch('/api/notifications/subscribe', {
+    const response=await fetch('/api/notifications/subscribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'unsubscribe' }),
     });
 
-    return true;
+    return response.ok && (await response.json()).success===true;
   } catch (error) {
     console.error('[push] unsubscribeFromPush error:', error);
     return false;

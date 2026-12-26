@@ -3,8 +3,11 @@ import {Suspense,useEffect,useState} from "react";
 import {useRouter,useSearchParams} from "next/navigation";
 import Link from "next/link";
 import {Siren} from "lucide-react";
+import {useI18n} from "@/components/I18nProvider";
 
 function Search(){
+  const {locale}=useI18n();
+  const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const id=useSearchParams().get("jobId");
   const router=useRouter();
   const [left,setLeft]=useState<number|null>(null);
@@ -23,14 +26,16 @@ function Search(){
         if(!active)return;
         if(!res.ok || !success)throw Error();
         if(data.id && data.status!=="cancelled"){router.replace("/tracking?bookingId="+encodeURIComponent(data.id));return;}
-        if(["cancelled","expired","no_workers"].includes(data.status)){setDone(true);setNotice("Search ended · "+data.status.replaceAll("_"," "));return;}
-        setLeft(Math.max(0,Math.ceil((Date.parse(data.expires_at)-Date.now())/1000))||0);
+        if(["cancelled","expired","no_workers"].includes(data.status)){setDone(true);setNotice(l("Search ended","தேடல் முடிந்தது"));return;}
+        const expiry=Date.parse(data.expires_at);
+        setLeft(Number.isFinite(expiry)?Math.max(0,Math.ceil((expiry-Date.now())/1000)):null);
+        setNotice(old=>old==="Could not check this request. Retrying…"?"":old);
       }catch{if(active)setNotice("Could not check this request. Retrying…");}
       if(active)timer=setTimeout(refresh,2500);
     }
     refresh();
     return ()=>{active=false;clearTimeout(timer);};
-  },[id,done,router]);
+  },[id,done,router,locale]);
   async function act(expand:boolean){
     setBusy(true);setNotice("");
     try{
@@ -38,19 +43,19 @@ function Search(){
       const result=await res.json();
       if(!result.success)throw Error();
       if(!expand){setDone(true);setNotice("Request cancelled.");}
-      else{setExpanded(true);setNotice(result.newlyNotified?"More workers alerted.":"No additional workers available.");}
+      else{setExpanded(true);if(result.expiresAt)setLeft(Math.max(0,Math.ceil((Date.parse(result.expiresAt)-Date.now())/1000)));setNotice(result.newlyNotified?l("More workers alerted.","மேலும் பணியாளர்களுக்கு அறிவிக்கப்பட்டது."):l("No additional workers available.","கூடுதல் பணியாளர்கள் கிடைக்கவில்லை."));}
     }catch{setNotice("Could not confirm the change. Check My bookings.");}finally{setBusy(false);}
   }
-  return <div className="p-6 pt-16 space-y-6 text-center" style={{color:"var(--text-1)"}}>
+  return <div className="kaizy-workspace p-6 pt-16 pb-28 space-y-6 text-center" style={{color:"var(--text-1)"}}>
     <Siren className="mx-auto text-orange-500" size={56}/>
-    <h1 className="font-black text-2xl">{!id?"Request missing":done?"Search ended":left===0?"No acceptance yet":"Waiting for a worker"}</h1>
+    <h1 className="font-black text-2xl">{!id?l("Request missing","கோரிக்கை கிடைக்கவில்லை"):done?l("Search ended","தேடல் முடிந்தது"):left===0?l("No acceptance yet","இதுவரை யாரும் ஏற்கவில்லை"):l("Waiting for a worker","பணியாளரை எதிர்பார்க்கிறோம்")}</h1>
     <p role="status">{notice}</p>
     {id&&!done&&<>
       {left!==null && left>0 && <p className="text-4xl font-bold">{left}s</p>}
-      {left===0 && !expanded && <button disabled={busy} className="w-full p-4 bg-orange-500 text-black font-bold rounded-xl" onClick={()=>act(true)}>Check for newly available workers within 15 km</button>}
-      <button disabled={busy} className="w-full p-3 border rounded-xl" onClick={()=>act(false)}>Cancel request</button>
+      {left===0 && !expanded && <button disabled={busy} className="w-full p-4 text-white font-bold rounded-xl" style={{background:"var(--gradient-cta)"}} onClick={()=>act(true)}>{l("Check again within 15 km","15 கி.மீ.க்குள் மீண்டும் தேடவும்")}</button>}
+      <button disabled={busy} className="w-full p-3 border rounded-xl" onClick={()=>act(false)}>{l("Cancel request","கோரிக்கையை ரத்து செய்க")}</button>
     </>}
-    <Link href="/my-bookings" className="block underline">My bookings</Link>
+    <Link href="/my-bookings" className="block underline">{l("My bookings","எனது முன்பதிவுகள்")}</Link>
   </div>;
 }
 export default function Page(){return <Suspense fallback={<p>Checking request…</p>}><Search/></Suspense>;}

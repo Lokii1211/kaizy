@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import {parseBrowserSubscription} from '@/lib/push-subscription';
 
 // ═══════════════════════════════════════
 // POST /api/notifications/subscribe — Store/clear a user's web push subscription
@@ -32,18 +33,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Subscribe: expect a PushSubscription-shaped object { endpoint, keys: { p256dh, auth } }
-    let endpoint:URL;
-    try{endpoint=new URL(body?.endpoint);}catch{return NextResponse.json({success:false},{status:400});}
-    if(endpoint.protocol!=="https:" || endpoint.port || endpoint.username || endpoint.password ||
-       !/^(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*notify\.windows\.com)$/.test(endpoint.hostname))
-       return NextResponse.json({success:false,error:"Unsupported push service"},{status:400});
-    if (!body?.endpoint || !body?.keys?.p256dh || !body?.keys?.auth) {
-      return NextResponse.json({ success: false, error: 'Invalid push subscription' }, { status: 400 });
-    }
-
+    const subscription=parseBrowserSubscription(body);
+    if(!subscription) return NextResponse.json({success:false,error:"Invalid or unsupported push subscription"},{status:400});
     const { error } = await supabaseAdmin
       .from('users')
-      .update({ fcm_token: JSON.stringify({endpoint:endpoint.href,keys:{auth:body.keys.auth,p256dh:body.keys.p256dh}}) })
+      .update({ fcm_token: JSON.stringify(subscription) })
       .eq('id', userId);
 
     if (error) {

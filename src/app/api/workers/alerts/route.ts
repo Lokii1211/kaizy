@@ -18,12 +18,13 @@ export async function GET(req: NextRequest) {
     const supabase = getSupabase();
 
     // Check if worker is locked due to unpaid cash commission (R-03 defense)
-    const { data: unpaidCommissions } = await supabase
+    const { data: unpaidCommissions,error:commissionError } = await supabase
       .from("commissions")
       .select("amount")
       .eq("worker_id", workerId)
       .eq("status", "pending");
 
+    if(commissionError)return NextResponse.json({success:false,error:"Could not check commission status"},{status:503});
     const totalPending = (unpaidCommissions || []).reduce((sum, c) => sum + Number(c.amount || 0), 0);
     if (totalPending >= 200) {
       return NextResponse.json({
@@ -134,6 +135,7 @@ export async function GET(req: NextRequest) {
         isEmergency: job?.urgency === "emergency" || job?.urgency === "sos" || String(job?.problem_type || "").includes("emergency"),
         address: String(session?.address || job?.address || "Customer location"),
         secondsLeft,
+        expiresAt:alert.expires_at,
         workerLat: wLat,
         workerLng: wLng,
         hirerLat: hLat,
@@ -144,4 +146,18 @@ export async function GET(req: NextRequest) {
     console.error("[worker alerts error]", e);
     return NextResponse.json({ success: false, error: "Alerts unavailable" }, {status:503});
   }
+}
+
+// Decline only the caller's pending alert. Acceptance and decline cannot both win.
+export async function PATCH(req:NextRequest){
+  try{
+    const user=await getUserFromRequest(req.cookies);
+    if(!user)return NextResponse.json({success:false},{status:401});
+    if(user.userType!=="worker")return NextResponse.json({success:false},{status:403});
+    const {alertId}=await req.json().catch(()=>({}));
+    if(typeof alertId!=="string"||!alertId||alertId.length>80)return NextResponse.json({success:false},{status:400});
+    const {data,error}=await getSupabase().from("job_alerts").update({status:"declined"}).eq("id",alertId).eq("worker_id",user.sub).eq("status","pending").gt("expires_at",new Date().toISOString()).select("id").maybeSingle();
+    if(error)return NextResponse.json({success:false,error:"Could not decline request"},{status:503});
+    return NextResponse.json({success:true,declined:!!data});
+  }catch{return NextResponse.json({success:false},{status:503});}
 }
