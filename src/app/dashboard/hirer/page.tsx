@@ -7,6 +7,7 @@ import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
 import PullToRefresh from "@/components/PullToRefresh";
 import LoadingShell from "@/components/LoadingShell";
+import {bookingDate,bookingStatusLabel,matchesBooking} from "@/lib/booking-view";
 
 // ============================================================
 // HIRER DASHBOARD v12.0 — Urban Company + Swiggy hybrid
@@ -16,7 +17,7 @@ import LoadingShell from "@/components/LoadingShell";
 interface Booking {
   id: string; status: string; created_at: string;
   hirer_price: number; total_amount?: number; worker_id: string;
-  trade?: string; worker_name?: string; has_review?: boolean;
+  trade?: string; worker_name?: string; has_review?: boolean; scheduled_for?: string; payment_status?: string;
   jobs: { trade: string; description: string } | null;
   worker_profiles: { users: { name: string } | null } | null;
 }
@@ -29,7 +30,7 @@ const services = [
   { key: "carpenter", icon: "🪚", label: "Carpenter", color: "#F59E0B", popular: false },
   { key: "painter", icon: "🎨", label: "Painter", color: "#10B981", popular: false },
   { key: "mason", icon: "⚒️", label: "Mason", color: "#EF4444", popular: false },
-  { key: "puncture", icon: "🛞", label: "Puncture", color: "#78716C", popular: false },
+  { key: "locksmith", icon: "🔑", label: "Locksmith", color: "#78716C", popular: false },
 ];
 
 const tradeIcons: Record<string, string> = Object.fromEntries(services.map(s => [s.key, s.icon]));
@@ -49,15 +50,20 @@ export default function HirerDashboard() {
   const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const router = useRouter();
   const { isDark, toggle } = useTheme();
-  const { user, userType } = useAuth();
+  const { user, userType, loading:authLoading } = useAuth();
 
   useEffect(() => {
-    if (userType === 'worker') router.replace('/dashboard/worker');
-  }, [userType, router]);
+    if (authLoading) return;
+    if (!user) router.replace('/login');
+    else if (userType === 'worker') router.replace('/dashboard/worker');
+  }, [userType, user, authLoading, router]);
 
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
-  const [onlineCount, setOnlineCount] = useState(0);
+  const [onlineCount, setOnlineCount] = useState<number|null>(null);
+  const [bookingsError,setBookingsError]=useState(false);
+  const [hasLoaded,setHasLoaded]=useState(false);
+  const [locationState,setLocationState]=useState<"loading"|"off"|"none"|"error"|"found">("loading");
   const [locationLabel, setLocationLabel] = useState("Detecting...");
   const [nearestEta, setNearestEta] = useState<number | null>(null);
 
@@ -66,49 +72,43 @@ export default function HirerDashboard() {
   const loadDashboardData = useCallback(async () => {
     const fetchBookings = async () => {
       try {
-        const res = await fetch("/api/bookings?limit=10");
+        const res = await fetch("/api/bookings?limit=100",{cache:"no-store"});
         const json = await res.json();
-        if (json.success && json.data) setBookings(json.data);
-      } catch {}
+        if (!res.ok || !json.success || !Array.isArray(json.data))throw Error();
+        setBookings(json.data);setBookingsError(false);setHasLoaded(true);
+      } catch {setBookingsError(true);}
     };
-    const fetchOnlineCount = fetch("/api/workers/toggle").then(r => r.json()).then(j => {
-      if (j.success) setOnlineCount(j.data.onlineCount);
-    }).catch(() => setOnlineCount(0));
+    const fetchOnlineCount = fetch("/api/workers/toggle",{cache:"no-store"}).then(r => r.json()).then(j => {
+      if (j.success) setOnlineCount(j.data.onlineCount);else setOnlineCount(null);
+    }).catch(() => setOnlineCount(null));
     await Promise.all([fetchBookings(), fetchOnlineCount]);
   }, []);
 
   useEffect(() => {
+    if(authLoading||!user||userType!=="hirer")return;
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition((pos) => {
-        fetch(`/api/workers/nearby?limit=1&lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`)
+        fetch(`/api/workers/nearby?limit=1&lat=${pos.coords.latitude.toFixed(2)}&lng=${pos.coords.longitude.toFixed(2)}`)
           .then(r => r.json())
-          .then(j => setNearestEta(j.data?.workers?.[0]?.eta ?? null))
-          .catch(() => setNearestEta(null));
-        fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&zoom=14`,
-          { headers: { "Accept-Language": "en", "User-Agent": "Kaizy-App/1.0" } }
-        )
-          .then(r => r.json())
-          .then(d => {
-            const label = [d.address?.suburb || d.address?.neighbourhood, d.address?.city || d.address?.town]
-              .filter(Boolean).join(", ") || d.display_name?.split(",").slice(0, 2).join(",") || "Your area";
-            setLocationLabel(label);
-          })
-          .catch(() => setLocationLabel("Your area"));
-      }, () => setLocationLabel("Location off"));
-    }
+          .then(j => {if(!j.success)throw Error(); const eta=j.data?.workers?.[0]?.eta;setNearestEta(typeof eta==="number"&&Number.isFinite(eta)?eta:null);setLocationState(typeof eta==="number"&&Number.isFinite(eta)?"found":"none");})
+          .catch(() => {setNearestEta(null);setLocationState("error");});
+        setLocationLabel("Your area");
+      }, () => {setLocationLabel("Location off");setLocationState("off");}, {timeout:10000,maximumAge:60000});
+    }else{setLocationLabel("Location off");setLocationState("off");}
     loadDashboardData().finally(() => setLoading(false));
-  }, [loadDashboardData]);
+  const timer=setInterval(()=>{if(!document.hidden&&navigator.onLine)loadDashboardData();},30000);
+    return ()=>clearInterval(timer);
+  }, [loadDashboardData,authLoading,user,userType]);
 
   const greeting = (() => {
-    const h = new Date().getHours();
+    const h = Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",hourCycle:"h23"}).format(new Date()));
     return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
   })();
 
-  const activeBookings = bookings.filter(b => ["pending", "accepted", "en_route", "in_progress"].includes(b.status));
-  const recentBookings = bookings.filter(b => b.status === "completed").slice(0, 3);
+  const activeBookings = bookings.filter(b => matchesBooking(b.status,"active"));
+  const recentBookings = bookings.filter(b => matchesBooking(b.status,"completed")).slice(0, 3);
 
-  if (userType === 'worker') return <LoadingShell />;
+  if (authLoading || !user || userType !== 'hirer') return <LoadingShell />;
 
   return (
     <PullToRefresh onRefresh={loadDashboardData}>
@@ -118,21 +118,20 @@ export default function HirerDashboard() {
             HEADER
         ══════════════════════════════ */}
         <div className="px-5 pt-6 pb-4">
-          <div className="flex justify-between items-center mb-0.5">
-            <div>
+          <div className="flex justify-between items-center gap-3 mb-0.5">
+            <div className="min-w-0 break-words">
               <p className="text-[11px] font-semibold" style={{ color: "var(--text-3)" }}>{locale==="ta"?l("Welcome","வணக்கம்"):greeting}</p>
               <h1 className="text-[24px] font-black tracking-tight leading-tight"
                   style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
                 {userName}
               </h1>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <Link href="/notifications" aria-label="Notifications"
                     className="w-10 h-10 rounded-xl flex items-center justify-center relative active:scale-90 transition-transform"
                     style={{ background: "var(--bg-surface)" }}>
                 <span className="text-[16px]">🔔</span>
-                <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full"
-                     style={{ background: "var(--danger)", border: "2px solid var(--bg-app)" }} />
+                
               </Link>
               <button onClick={toggle} aria-label="Toggle theme"
                       className="w-10 h-10 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
@@ -143,12 +142,12 @@ export default function HirerDashboard() {
           </div>
 
           {/* Location row */}
-          <div className="flex items-center gap-1.5 mt-2">
+          <div className="flex items-center flex-wrap gap-1.5 mt-2">
             <span className="text-[11px]">📍</span>
-            <span className="text-[11px] font-semibold" style={{ color: "var(--text-3)" }}>{locationLabel}</span>
+            <span className="text-[11px] font-semibold" style={{ color: "var(--text-3)" }}>{locationLabel==="Detecting..."?l("Detecting location…","இருப்பிடம் தேடுகிறது…"):locationLabel==="Location off"?l("Location off","இருப்பிடம் முடக்கப்பட்டுள்ளது"):locationLabel==="Your area"?l("Your area","உங்கள் பகுதி"):locationLabel}</span>
             <span className="text-[11px]" style={{ color: "var(--text-3)" }}>·</span>
             <span className="text-[11px] font-bold" style={{ color: "var(--success)" }}>
-              {loading?l("Loading…","ஏற்றுகிறது…"):l(`${onlineCount} workers online`,`${onlineCount} பேர் ஆன்லைனில்`)}
+              {loading?l("Loading…","ஏற்றுகிறது…"):onlineCount===null?l("Availability unavailable","கிடைக்கும் நிலை தெரியவில்லை"):l(`${onlineCount} workers online (all areas)`,`${onlineCount} பேர் ஆன்லைனில் (அனைத்து பகுதிகள்)`)}
             </span>
           </div>
         </div>
@@ -165,7 +164,7 @@ export default function HirerDashboard() {
             <div className="absolute -right-8 -top-8 w-40 h-40 rounded-full" style={{ background: "rgba(255,255,255,0.07)" }} />
             <div className="absolute -right-2 top-8 w-24 h-24 rounded-full" style={{ background: "rgba(255,255,255,0.05)" }} />
 
-            <div className="relative flex items-end justify-between">
+            <div className="relative flex flex-wrap items-end justify-between gap-4">
               <div>
                 <p className="text-[10px] font-bold text-white/60 uppercase tracking-widest mb-1">{l("Nearest worker · estimated arrival","அருகிலுள்ள பணியாளர் · மதிப்பிடப்பட்ட நேரம்")}</p>
                 <div className="flex items-baseline gap-2">
@@ -177,7 +176,7 @@ export default function HirerDashboard() {
                     <span className="text-[18px] font-bold text-white/70 mb-1">min</span>
                   )}
                 </div>
-                <p className="text-[12px] font-medium text-white/65 mt-0.5">{nearestEta===null?l("Enable location to check availability","இருப்பிடத்தை இயக்கவும்"):l("Estimated travel time","மதிப்பிடப்பட்ட பயண நேரம்")}</p>
+                <p className="text-[12px] font-medium text-white/65 mt-0.5">{locationState==="loading"?l("Checking nearby availability…","அருகிலுள்ள பணியாளர்களை தேடுகிறது…"):locationState==="off"?l("Enable location to check availability","இருப்பிடத்தை இயக்கவும்"):locationState==="none"?l("No available workers nearby","அருகில் பணியாளர் இல்லை"):locationState==="error"?l("Availability check failed","கிடைக்கும் நிலையை அறிய முடியவில்லை"):l("Estimated travel time","மதிப்பிடப்பட்ட பயண நேரம்")}</p>
               </div>
 
               <div className="flex flex-col items-end gap-2 mb-1">
@@ -228,7 +227,7 @@ export default function HirerDashboard() {
                 </div>
                 <span className="text-[9px] font-bold text-center leading-tight"
                       style={{ color: "var(--text-2)" }}>
-                  {locale==="ta"?({electrician:"எலக்ட்ரீஷியன்",plumber:"பிளம்பர்",mechanic:"மெக்கானிக்",ac_repair:"ஏசி பழுது",carpenter:"தச்சர்",painter:"பெயிண்டர்",mason:"கொத்தனார்",puncture:"பஞ்சர்"} as Record<string,string>)[s.key]:s.label}
+                  {locale==="ta"?({electrician:"எலக்ட்ரீஷியன்",plumber:"பிளம்பர்",mechanic:"மெக்கானிக்",ac_repair:"ஏசி பழுது",carpenter:"தச்சர்",painter:"பெயிண்டர்",mason:"கொத்தனார்",locksmith:"பூட்டு பழுது"} as Record<string,string>)[s.key]:s.label}
                 </span>
               </Link>
             ))}
@@ -253,14 +252,14 @@ export default function HirerDashboard() {
 
             <div className="space-y-2.5">
               {activeBookings.map(b => {
-                const trade = b.jobs?.trade || "electrician";
+                const trade = b.jobs?.trade || b.trade || "service";
                 const color = tradeColors[trade] || "#FF6B00";
                 const icon = tradeIcons[trade] || "🔧";
-                const sCfg = statusConfig[b.status] || statusConfig.pending;
-                const workerName = b.worker_profiles?.users?.name || "Finding worker...";
+                const sCfg = statusConfig[b.status] || {color:"var(--brand)",pulse:false};
+                const workerName = b.worker_name || b.worker_profiles?.users?.name || (b.worker_id?l("Assigned worker","ஒதுக்கப்பட்ட பணியாளர்"):l("Finding worker…","பணியாளரை தேடுகிறது…"));
                 return (
                   <Link key={b.id} href={`/tracking?bookingId=${b.id}`}
-                        className="flex items-center gap-3.5 rounded-[20px] p-4 active:scale-[0.98] transition-transform"
+                        className="flex flex-wrap items-center gap-3.5 rounded-[20px] p-4 active:scale-[0.98] transition-transform"
                         style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-card)" }}>
                     <div className="w-12 h-12 rounded-[16px] flex items-center justify-center text-[22px] shrink-0"
                          style={{ background: `${color}15` }}>{icon}</div>
@@ -269,15 +268,16 @@ export default function HirerDashboard() {
                         {b.jobs?.description || `${trade} job`}
                       </p>
                       <p className="text-[11px] font-medium" style={{ color: "var(--text-3)" }}>{workerName}</p>
+                      {b.scheduled_for&&<p className="text-xs break-words" style={{color:"var(--text-2)"}}>{bookingDate(b.scheduled_for,locale==="ta")}</p>}
                     </div>
                     <div className="text-right shrink-0">
                       <div className="flex items-center gap-1 mb-1 justify-end">
                         <div className={`w-1.5 h-1.5 rounded-full ${sCfg.pulse ? "online-dot" : ""}`}
                              style={{ background: sCfg.color }} />
-                        <span className="text-[9px] font-bold" style={{ color: sCfg.color }}>{sCfg.label}</span>
+                        <span className="text-[9px] font-bold" style={{ color: sCfg.color }}>{bookingStatusLabel(b.status,locale==="ta")}</span>
                       </div>
                       <p className="text-[15px] font-black" style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono', monospace" }}>
-                        ₹{b.hirer_price || "—"}
+                        {Number(b.total_amount)>0?"₹"+Number(b.total_amount).toLocaleString("en-IN"):"—"}
                       </p>
                     </div>
                   </Link>
@@ -293,10 +293,10 @@ export default function HirerDashboard() {
         <div className="px-5 mb-5">
           <div className="flex items-center justify-between mb-3">
             <p className="text-[13px] font-black" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-              Recent Bookings
+              {l("Recent bookings","சமீபத்திய பதிவுகள்")}
             </p>
             <Link href="/my-bookings" className="text-[11px] font-bold" style={{ color: "var(--brand)" }}>
-              See all →
+              {l("See all →","அனைத்தும் →")}
             </Link>
           </div>
 
@@ -304,17 +304,18 @@ export default function HirerDashboard() {
             <div key={i} className="skeleton rounded-[16px] mb-2" style={{ height: 72 }} />
           ))}
 
-          {!loading && bookings.length === 0 && (
+          {bookingsError&&<div role="alert" className="khistory-notice mb-3"><p>{hasLoaded?l("Could not refresh. Showing previous data.","புதுப்பிக்க முடியவில்லை. முந்தைய தகவல் காட்டப்படுகிறது."):l("Could not load your bookings.","பதிவுகளை ஏற்ற முடியவில்லை.")}</p><button className="underline font-bold" onClick={loadDashboardData}>{l("Retry","மீண்டும் முயலவும்")}</button></div>}
+          {!loading && hasLoaded && !bookingsError && bookings.length === 0 && (
             <div className="rounded-[22px] p-7 text-center" style={{ background: "var(--bg-card)" }}>
               <span className="text-[44px] block mb-3">📋</span>
-              <p className="text-[15px] font-black mb-1" style={{ color: "var(--text-1)" }}>No bookings yet</p>
+              <p className="text-[15px] font-black mb-1" style={{ color: "var(--text-1)" }}>{l("No bookings yet","இன்னும் பதிவுகள் இல்லை")}</p>
               <p className="text-[12px] font-medium mb-5" style={{ color: "var(--text-3)" }}>
-                Book your first worker and get things done
+                {l("Book your first service","உங்கள் முதல் சேவையை பதிவு செய்யவும்")}
               </p>
               <Link href="/booking"
                     className="inline-block rounded-[14px] px-8 py-3.5 text-[13px] font-black text-white active:scale-95 transition-transform"
                     style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}>
-                Book a Worker →
+                {l("Book a worker →","பணியாளரை பதிவு செய்யவும் →")}
               </Link>
             </div>
           )}
@@ -325,7 +326,7 @@ export default function HirerDashboard() {
                 const trade = b.jobs?.trade || b.trade || "electrician";
                 const icon = tradeIcons[trade] || "🔧";
                 const color = tradeColors[trade] || "#FF6B00";
-                const workerName = b.worker_profiles?.users?.name || b.worker_name || "Worker";
+                const workerName = b.worker_profiles?.users?.name || b.worker_name || l("Worker","பணியாளர்");
                 return (
                   <div key={b.id} className="rounded-[16px] p-3.5"
                        style={{ background: "var(--bg-surface)" }}>
@@ -342,24 +343,24 @@ export default function HirerDashboard() {
                       </div>
                       <div className="text-right shrink-0">
                         <span className="text-[9px] font-bold px-2 py-0.5 rounded-full block mb-1"
-                              style={{ background: "var(--success-tint)", color: "var(--success)" }}>Done ✓</span>
+                              style={{ background: "var(--success-tint)", color: "var(--success)" }}>{l("Done","முடிந்தது")} ✓</span>
                         <p className="text-[12px] font-black" style={{ color: "var(--text-1)", fontFamily: "'JetBrains Mono', monospace" }}>
                           ₹{b.hirer_price || b.total_amount || "—"}
                         </p>
                       </div>
                     </div>
                     <div className="flex gap-2 mt-2.5">
-                      {!b.has_review && (
+                      {!b.has_review && ["captured","released"].includes(b.payment_status||"") && (
                         <Link href={`/booking/review?bookingId=${b.id}`}
                               className="flex-1 text-center text-[9px] font-bold py-1.5 rounded-[10px]"
                               style={{ background: "var(--success-tint)", color: "var(--success)" }}>
-                          ⭐ Rate
+                          {l("Rate","மதிப்பிடு")}
                         </Link>
                       )}
                       <Link href={`/booking?trade=${trade}&workerId=${b.worker_id}`}
                             className="flex-1 text-center text-[9px] font-bold py-1.5 rounded-[10px]"
                             style={{ background: "var(--brand-tint)", color: "var(--brand)" }}>
-                        Book Again
+                        {l("Book again","மீண்டும் பதிவு")}
                       </Link>
                     </div>
                   </div>
@@ -370,32 +371,11 @@ export default function HirerDashboard() {
         </div>
 
         {/* ══════════════════════════════
-            TRUST BANNER
-        ══════════════════════════════ */}
-        <div className="px-5 mb-5">
-          <div className="rounded-[20px] p-4" style={{ background: "var(--bg-card)" }}>
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { icon: "🛡️", val: "ID Verified", sub: "Every worker" },
-                { icon: "⭐", val: "4.8 Stars", sub: "Avg rating" },
-                { icon: "💬", val: "24/7", sub: "Support" },
-              ].map(t => (
-                <div key={t.val} className="text-center">
-                  <span className="text-[22px] block mb-1">{t.icon}</span>
-                  <p className="text-[11px] font-black" style={{ color: "var(--text-1)" }}>{t.val}</p>
-                  <p className="text-[9px] font-medium" style={{ color: "var(--text-3)" }}>{t.sub}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* ══════════════════════════════
             QUICK ACCESS
         ══════════════════════════════ */}
         <div className="px-5">
           <p className="text-[13px] font-black mb-3" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-            Quick Access
+            {l("Quick access","விரைவு அணுகல்")}
           </p>
           <div className="grid grid-cols-3 gap-2.5">
             {[
@@ -414,7 +394,7 @@ export default function HirerDashboard() {
                   {a.icon}
                 </div>
                 <p className="text-[9px] font-bold text-center leading-tight" style={{ color: "var(--text-2)" }}>
-                  {a.label}
+                  {locale==="ta"?({"AI Assistant":"உதவியாளர்","KaizyPay":"கட்டணம்","Help & FAQ":"உதவி","My Bookings":"என் பதிவுகள்","Settings":"அமைப்புகள்","Rewards":"வெகுமதிகள்"} as Record<string,string>)[a.label]:a.label}
                 </p>
               </Link>
             ))}

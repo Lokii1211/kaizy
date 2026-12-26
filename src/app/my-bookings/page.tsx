@@ -11,15 +11,17 @@ import LoadingShell from "@/components/LoadingShell";
 
 function MyBookingsSwitcherContent() {
   const router = useRouter();
-  const { userType } = useAuth();
+  const { userType,loading,user } = useAuth();
 
   useEffect(() => {
+    if(loading)return;
+    if(!user){router.replace("/login");return;}
     if (userType === "worker") {
       router.replace("/worker/my-jobs");
     } else {
       router.replace("/hirer/my-jobs");
     }
-  }, [userType, router]);
+  }, [userType,router,loading,user]);
 
   return <LoadingShell />;
 }

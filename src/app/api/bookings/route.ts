@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import {activeStatuses,completedStatuses,cancelledStatuses} from '@/lib/booking-view';
 
 // ═══════════════════════════════════════
 // GET /api/bookings — Fetch user's bookings list
@@ -15,9 +16,9 @@ export async function GET(req: NextRequest) {
     // Resolve current user from JWT cookie
     const jwtPayload = await getUserFromRequest(req.cookies);
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(Number(searchParams.get('limit')) || 20, 100);
+    const requestedLimit = Number(searchParams.get('limit') || 20);
+    const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 100)) : 20;
     const statusFilter = searchParams.get('status');
-    const roleOverride = searchParams.get('role'); // 'worker' to see jobs as worker
 
     if (!jwtPayload) return NextResponse.json({success:false,error:"Sign in required"},{status:401});
 
@@ -41,11 +42,11 @@ export async function GET(req: NextRequest) {
     }
 
     if (statusFilter === 'active') {
-      query = query.in('status', ['pending','scheduled','accepted','in_progress','matched','en_route','arrived','quote_sent','quote_rejected']);
+      query = query.in('status', [...activeStatuses]);
     } else if (statusFilter === 'completed') {
-      query = query.eq('status', 'completed');
+      query = query.in('status', [...completedStatuses]);
     } else if (statusFilter === 'cancelled') {
-      query = query.eq('status', 'cancelled');
+      query = query.in('status', [...cancelledStatuses]);
     }
 
     const { data, error } = await query;
@@ -56,11 +57,11 @@ export async function GET(req: NextRequest) {
     }
 
     // Check which completed bookings already have a review
-    const completedIds = (data || []).filter(b => b.status === 'completed').map(b => b.id);
+    const completedIds = (data || []).filter(b => completedStatuses.some(status=>status===b.status)).map(b => b.id);
     let reviewedSet = new Set<string>();
     if (completedIds.length > 0) {
       const { data: reviews } = await supabaseAdmin
-        .from('reviews')
+        .from(isWorker?'hirer_reviews':'reviews')
         .select('booking_id')
         .in('booking_id', completedIds);
       reviewedSet = new Set((reviews || []).map(r => r.booking_id).filter(Boolean));

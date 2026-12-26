@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import {useI18n} from "./I18nProvider";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/stores/AuthStore";
 
@@ -22,7 +23,7 @@ const hirerLinks: NavItem[] = [
 
 const workerLinks: NavItem[] = [
   { emoji: "🏠", label: "Dashboard", href: "/dashboard/worker" },
-  { emoji: "⚡", label: "Active Job", href: "/active-job" },
+  { emoji: "⚡", label: "My Jobs", href: "/worker/my-jobs" },
   { emoji: "💰", label: "Earnings", href: "/earnings" },
   { emoji: "🏆", label: "Leaderboard", href: "/leaderboard" },
   { emoji: "🔔", label: "Notifications", href: "/notifications" },
@@ -36,11 +37,13 @@ const hideOnRoutes = [
 
 export default function DesktopSidebar() {
   const pathname = usePathname();
-  const { userType, user } = useAuth();
+  const {locale}=useI18n();
+  const { userType, user, loading } = useAuth();
 
   if (hideOnRoutes.some(r => pathname === r || pathname.startsWith(r + "/"))) return null;
 
-  const links = userType === "worker" ? workerLinks : hirerLinks;
+  if(loading)return null;
+  const links = userType === "worker" ? workerLinks : hirerLinks.map(item=>item.href==="/"&&user?{...item,href:"/dashboard/hirer"}:item);
 
   return (
     <aside
@@ -72,7 +75,7 @@ export default function DesktopSidebar() {
       {/* Nav */}
       <nav className="flex-1 py-2 px-3 flex flex-col gap-0.5">
         {links.map(item => {
-          const isActive = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          const isActive = item.href === "/" ? pathname === "/" || pathname==="/dashboard/hirer" : pathname.startsWith(item.href)||(item.href==="/my-bookings"&&pathname.startsWith("/hirer/my-jobs"));
           return (
             <Link
               key={item.label}
@@ -91,7 +94,7 @@ export default function DesktopSidebar() {
               }}
             >
               <span className="text-[18px] w-6 text-center leading-none">{item.emoji}</span>
-              <span className="text-[13px] font-semibold">{item.label}</span>
+              <span className="text-[13px] font-semibold">{locale==="ta"?({"Home":"முகப்பு","Book Now":"பதிவு செய்","My Bookings":"என் பதிவுகள்","Browse":"தேடல்","Chat":"உரையாடல்","Notifications":"அறிவிப்புகள்","Settings":"அமைப்புகள்","Dashboard":"முகப்பு","My Jobs":"என் வேலைகள்","Earnings":"வருமானம்","Leaderboard":"தரவரிசை"} as Record<string,string>)[item.label]||item.label:item.label}</span>
               {isActive && !item.isCta && (
                 <div className="ml-auto w-1.5 h-1.5 rounded-full shrink-0" style={{ background: "var(--brand)" }} />
               )}

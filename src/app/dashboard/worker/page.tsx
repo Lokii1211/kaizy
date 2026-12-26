@@ -15,7 +15,7 @@ import { formatPrice } from "@/lib/formatters";
 
 // ============================================================
 // WORKER DASHBOARD — Fully Functional Realtime Workforce OS
-// GPS Online Toggle · Real Bookings Earnings · Live Job Alerts · Real KaazyScore · Nearby Job Feed
+// GPS Online Toggle · Real Bookings Earnings · Live Job Alerts · Real KaizyScore · Nearby Job Feed
 // ============================================================
 
 const tradeIcons: Record<string, string> = {
@@ -61,17 +61,23 @@ export default function WorkerDashboardPage() {
   const {locale}=useI18n();
   const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const { isDark, toggle } = useTheme();
-  const { user: authUser, userType } = useAuth();
+  const { user: authUser, userType, loading:authLoading } = useAuth();
   const router = useRouter();
 
   // Role verification check
   useEffect(() => {
-    if (userType === "hirer") router.replace("/dashboard/hirer");
-  }, [userType, router]);
+    if(authLoading)return;
+    if(!authUser)router.replace("/login");
+    else if (userType === "hirer") router.replace("/dashboard/hirer");
+  }, [userType,authUser,authLoading,router]);
 
 
   const [user, setUser] = useState<UserData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profileError,setProfileError]=useState(false);
+  const [profileRetry,setProfileRetry]=useState(0);
+  const [earningsState,setEarningsState]=useState<"loading"|"ready"|"error">("loading");
+  const [earningsRetry,setEarningsRetry]=useState(0);
   const [pushStatus,setPushStatus]=useState("");
   const [pushBusy,setPushBusy]=useState(false);
   const accepting=useRef(false);
@@ -85,17 +91,17 @@ export default function WorkerDashboardPage() {
   const [earnings, setEarnings] = useState(0);
   const [jobCount, setJobCount] = useState(0);
 
-  // Profile & KaazyScore state
+  // Profile & KaizyScore state
   const [kaizyScore, setKaizyScore] = useState(0);
-  const [avgRating, setAvgRating] = useState(4.8);
+  const [avgRating, setAvgRating] = useState(0);
   const [totalJobs, setTotalJobs] = useState(0);
-  const [completionRate, setCompletionRate] = useState(98);
+  const [completionRate, setCompletionRate] = useState(0);
   const [verificationLvl, setVerificationLvl] = useState(0);
-  const [streak, setStreak] = useState(3);
+  const [streak, setStreak] = useState(0);
 
   // Real-time Job Alerts state
   const [activeJobAlert, setActiveJobAlert] = useState<JobAlert | null>(null);
-  const [acceptedJob, setAcceptedJob] = useState<{ bookingId: string; otp: string; message: string } | null>(null);
+  const [acceptedJob, setAcceptedJob] = useState<{ bookingId: string; otp: string; message: string; scheduled?:boolean } | null>(null);
   const [showNightBriefing, setShowNightBriefing] = useState(false);
   const [pendingAlertId, setPendingAlertId] = useState<string | null>(null);
 
@@ -111,11 +117,16 @@ export default function WorkerDashboardPage() {
 
   // ── 1. FETCH LOGGED-IN USER & PROFILE ──
   useEffect(() => {
+    if(authLoading||!authUser||userType!=="worker")return;
+    const controller=new AbortController();
+    setLoading(true);setProfileError(false);
     const fetchUserData = async () => {
       try {
-        const res = await fetch("/api/auth/me");
+        const res = await fetch("/api/auth/me",{signal:controller.signal,cache:"no-store"});
         const json = await res.json();
 
+        if(controller.signal.aborted)return;
+        if (!res.ok||!json.success||!json.data?.worker_profile)throw Error();
         if (json.success && json.data) {
           const u = json.data;
           setUser(u);
@@ -131,14 +142,14 @@ export default function WorkerDashboardPage() {
           }
         }
       } catch (err) {
-        console.error("[fetchUserData error]", err);
+        if(!controller.signal.aborted)setProfileError(true);
       } finally {
-        setLoading(false);
+        if(!controller.signal.aborted)setLoading(false);
       }
     };
 
-    fetchUserData();
-  }, []);
+    fetchUserData();return ()=>controller.abort();
+  }, [authLoading,authUser,userType,profileRetry]);
 
   // ── 2. REAL ONLINE TOGGLE WITH GPS ──
   const toggleOnline = async () => {
@@ -214,20 +225,22 @@ export default function WorkerDashboardPage() {
     }
   };
 
-  const fetchEarnings=useCallback(async (p:"today"|"week"|"month")=>{
-    if(!currentUserId) return;
-    try {
-      const res=await fetch("/api/earnings?period="+p);
-      const json=await res.json();
-      if(!res.ok || !json.success) throw Error();
-      setEarnings(Number(json.totalEarnings)||0);
-      setJobCount(Number(json.totalJobs)||0);
-    } catch {showToast("Earnings temporarily unavailable","error");}
-  },[currentUserId,showToast]);
-
-  useEffect(() => {
-    fetchEarnings(period);
-  }, [period, fetchEarnings]);
+  useEffect(()=>{
+    if(!currentUserId||userType!=="worker")return;
+    const controller=new AbortController();
+    setEarningsState("loading");
+    (async()=>{
+      try{
+        const res=await fetch("/api/earnings?period="+period,{signal:controller.signal,cache:"no-store"});
+        const json=await res.json();
+        if(!res.ok||!json.success)throw Error();
+        if(controller.signal.aborted)return;
+        setEarnings(Number(json.totalEarnings)||0);setJobCount(Number(json.totalJobs)||0);
+        setStreak(Number(json.streak)||0);setEarningsState("ready");
+      }catch{if(!controller.signal.aborted)setEarningsState("error");}
+    })();
+    return ()=>controller.abort();
+  },[currentUserId,userType,period,earningsRetry]);
 
   // Show only requests assigned to this worker through the authenticated API.
   useEffect(()=>{
@@ -302,6 +315,7 @@ export default function WorkerDashboardPage() {
           setAcceptedJob({
             bookingId,
             otp:"",
+            scheduled:!!activeJobAlert.scheduledFor,
             message: activeJobAlert.scheduledFor ? "Scheduled job accepted." : "Job accepted! Head to the customer.",
           });
           setActiveJobAlert(null);
@@ -371,11 +385,12 @@ export default function WorkerDashboardPage() {
       ? "#3B82F6"
       : "#22C55E";
 
-  if (loading) {
+  if (loading || authLoading || !authUser) {
     return <LoadingShell />;
   }
 
-  if (userType === "hirer") return <LoadingShell />;
+  if (userType !== "worker") return <LoadingShell />;
+  if(profileError)return <section className="kaizy-workspace p-5"><div className="khistory-notice" role="alert"><p>{l("Unable to load worker profile. Check connection or finish registration.","பணியாளர் கணக்கை ஏற்ற முடியவில்லை. இணையத்தை சரிபார்க்கவும் அல்லது பதிவை முடிக்கவும்.")}</p><button onClick={()=>setProfileRetry(n=>n+1)} className="khistory-primary">{l("Retry","மீண்டும் முயலவும்")}</button><Link href="/register/worker" className="khistory-secondary">{l("Worker setup","பணியாளர் பதிவு")}</Link></div></section>;
 
   return (
     <div className="kaizy-workspace min-h-screen pb-28" style={{ background: "var(--bg-app)" }}>
@@ -446,11 +461,11 @@ export default function WorkerDashboardPage() {
             <button
               onClick={() => {
                 setAcceptedJob(null);
-                if (acceptedJob.bookingId) router.push("/active-job");
+                if (acceptedJob.bookingId) router.push(acceptedJob.scheduled?"/worker/my-jobs":"/active-job?bookingId="+encodeURIComponent(acceptedJob.bookingId));
               }}
               className="mt-3 text-[12px] font-black px-6 py-2 rounded-xl bg-white/20 text-white active:scale-95"
             >
-              {acceptedJob.bookingId ? "Head to Customer →" : "Dismiss"}
+              {acceptedJob.bookingId ? (acceptedJob.scheduled?l("View scheduled jobs","முன்பதிவு வேலைகள்"):l("View job","வேலை விவரம்")) : l("Dismiss","மூடு")}
             </button>
           </div>
         </div>
@@ -463,7 +478,7 @@ export default function WorkerDashboardPage() {
         <div className="flex justify-between items-center mb-4">
           <div>
             <p className="text-[11px] font-bold" style={{ color: "var(--text-3)" }}>
-              Welcome back 👋
+              {l("Welcome back","வணக்கம்")}
             </p>
             <h1
               className="text-[24px] font-black tracking-tight leading-tight"
@@ -591,54 +606,55 @@ export default function WorkerDashboardPage() {
           style={{ background: "var(--bg-card)", border: "1px solid var(--border-2)" }}
         >
           {/* Period Selector Tabs */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center flex-wrap gap-2 justify-between mb-4">
             <p
               className="text-[10px] font-black uppercase tracking-widest"
               style={{ color: "var(--text-3)" }}
             >
-              Confirmed Payouts
+              {l("Confirmed earnings","உறுதியான வருமானம்")}
             </p>
             <div className="flex rounded-full p-1 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10">
               {(["today", "week", "month"] as const).map((p) => (
                 <button
                   key={p}
-                  onClick={() => setPeriod(p)}
+                  aria-pressed={period===p} onClick={() => setPeriod(p)}
                   className="px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all capitalize"
                   style={{
                     background: period === p ? "var(--brand)" : "transparent",
                     color: period === p ? "#FFFFFF" : "var(--text-3)",
                   }}
                 >
-                  {p === "today" ? "Today" : p === "week" ? "Week" : "Month"}
+                  {p === "today" ? l("Today","இன்று") : p === "week" ? l("Week","வாரம்") : l("Month","மாதம்")}
                 </button>
               ))}
             </div>
           </div>
 
           {/* Earnings Amount */}
-          <div className="flex items-baseline gap-1 mb-4">
+          <div className="flex flex-wrap items-baseline gap-1 mb-4">
             <span
               className="text-[40px] font-black leading-none"
               style={{ color: "var(--success)", fontFamily: "'JetBrains Mono', monospace" }}
             >
-              ₹{earnings.toLocaleString("en-IN")}
+              {earningsState==="ready"?"₹"+earnings.toLocaleString("en-IN"):"—"}
             </span>
             <span className="text-[12px] font-bold text-gray-400">
-              · {jobCount} job{jobCount === 1 ? "" : "s"} completed
+              {earningsState==="ready"?l(`${jobCount} paid jobs`,`${jobCount} கட்டண வேலைகள்`):earningsState==="loading"?l("Loading…","ஏற்றுகிறது…"):""}
             </span>
           </div>
 
-          {/* 3. Real KaazyScore Stats Bar */}
+          {earningsState==="error"&&<div className="khistory-notice mb-3" role="alert">{l("Earnings unavailable.","வருமான தகவல் கிடைக்கவில்லை.")}<button className="underline" onClick={()=>setEarningsRetry(n=>n+1)}>{l("Retry","மீண்டும் முயலவும்")}</button></div>}
+          {/* 3. Real KaizyScore Stats Bar */}
           <div className="grid grid-cols-3 gap-3 pt-3 border-t border-gray-100 dark:border-gray-800">
             <div>
               <p
                 className="text-[18px] font-black"
                 style={{ color: "var(--brand)", fontFamily: "'JetBrains Mono', monospace" }}
               >
-                {jobCount}
+                {earningsState==="ready"?jobCount:"—"}
               </p>
               <p className="text-[9px] font-bold uppercase tracking-wide" style={{ color: "var(--text-3)" }}>
-                Period Jobs
+                {l("Period jobs","கால வேலைகள்")}
               </p>
             </div>
             <div>
@@ -646,10 +662,10 @@ export default function WorkerDashboardPage() {
                 className="text-[18px] font-black text-amber-500"
                 style={{ fontFamily: "'JetBrains Mono', monospace" }}
               >
-                {avgRating.toFixed(1)} ★
+                {avgRating>0?avgRating.toFixed(1)+" ★":"—"}
               </p>
               <p className="text-[9px] font-bold uppercase tracking-wide" style={{ color: "var(--text-3)" }}>
-                Rating
+                {l("Rating","மதிப்பீடு")}
               </p>
             </div>
             <div>
@@ -660,7 +676,7 @@ export default function WorkerDashboardPage() {
                 {kaizyScore}
               </p>
               <p className="text-[9px] font-bold uppercase tracking-wide" style={{ color: "var(--text-3)" }}>
-                KaazyScore
+                KaizyScore
               </p>
             </div>
           </div>
@@ -694,16 +710,16 @@ export default function WorkerDashboardPage() {
           className="text-[13px] font-black mb-3"
           style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}
         >
-          Captain Hub
+          {l("Worker tools","பணியாளர் கருவிகள்")}
         </p>
         <div className="grid grid-cols-3 gap-2.5">
           {[
-            { icon: "💰", label: "Earnings", href: "/earnings", color: "#10B981" },
-            { icon: "📋", label: "Active Job", href: "/active-job", color: "#FF6B00" },
-            { icon: "🏆", label: "Leaderboard", href: "/leaderboard", color: "#F59E0B" },
+            { icon: "💰", label: l("Earnings","வருமானம்"), href: "/earnings", color: "#10B981" },
+            { icon: "📋", label: l("My jobs","என் வேலைகள்"), href: "/worker/my-jobs", color: "#FF6B00" },
+            { icon: "🏆", label: l("Leaderboard","தரவரிசை"), href: "/leaderboard", color: "#F59E0B" },
             { icon: "🪪", label: "KaazyPass", href: "/verify", color: "#3B82F6" },
             { icon: "💬", label: "KaizyBot", href: "/kaizybot", color: "#8B5CF6" },
-            { icon: "⚙️", label: "Settings", href: "/settings", color: "#78716C" },
+            { icon: "⚙️", label: l("Settings","அமைப்புகள்"), href: "/settings", color: "#78716C" },
           ].map((a) => (
             <Link
               key={a.label}
