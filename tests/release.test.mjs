@@ -265,3 +265,34 @@ test("SOS request replay is scoped to the customer and never creates a second al
  const replay=await dispatch.POST(req(body));assert.equal(replay.status,200);assert.equal((await replay.json()).reused,true);
  viewer="other";assert.equal((await dispatch.POST(req(body))).status,409);assert.equal(writes,0);
 });
+
+test("operations administrator identity is checked by exact immutable account ID",async()=>{
+ let user={sub:"ordinary",phone:"founder-phone",iat:Date.now()/1000},seen;
+ const db={from(table){assert.equal(table,"ops_admin_members");return {select(){return this},eq(k,v){assert.equal(k,"user_id");seen=v;return this},maybeSingle(){return {data:seen==="founder"?{user_id:seen}:null}}}}};
+ const deps=fixtures(db,user).modules;
+ deps["@/lib/auth"].getUserFromRequest=async()=>user;
+ const ops=load("lib/ops",deps);
+ assert.equal((await ops.requireAdmin({})).error.status,403);
+ user={sub:"founder",phone:"different-phone",iat:Date.now()/1000};
+ assert.equal((await ops.requireAdmin({})).user.sub,"founder");
+ user=null;assert.equal((await ops.requireAdmin({})).error.status,401);
+});
+test("support case route rejects unauthenticated and invalid requests, never calls booking cancellation",async()=>{
+ const id=crypto.randomUUID(),booking=crypto.randomUUID();let actor={sub:"h"},calls=[];
+ const db={rpc:async(name,args)=>{calls.push([name,args]);return {data:{id,status:"open"}}}};
+ const deps=fixtures(db).modules;deps["@/lib/auth"].getUserFromRequest=async()=>actor;deps["@/lib/ops"]=load("lib/ops",deps);
+ const route=load("app/api/support/cases/route",deps);
+ assert.equal((await route.POST(req({requestId:id,category:"quality",description:"Fixture report"}))).status,400);
+ actor=null;assert.equal((await route.POST(req({requestId:id,bookingId:booking,category:"quality",description:"Fixture report"}))).status,401);assert.equal(calls.length,0);
+ actor={sub:"h"};assert.equal((await route.POST(req({requestId:id,bookingId:booking,category:"quality",description:"Fixture report",userId:"fake"}))).status,200);
+ assert.deepEqual(calls,[["kaizy_ops_create_case",{p_actor:"h",p_id:id,p_booking:booking,p_category:"quality",p_description:"Fixture report"}]]);
+});
+test("KYC rejects anonymous and never writes an unverified identity claim",async()=>{
+ let actor=null;
+ const deps=fixtures({from(){throw Error("verification must not write")}}).modules;
+ deps["@/lib/auth"].getUserFromRequest=async()=>actor;
+ const route=load("app/api/kyc/route",deps);
+ assert.equal((await route.POST(req({action:"weekly_liveness"}))).status,401);
+ actor={sub:"h",userType:"hirer"};assert.equal((await route.POST(req({action:"weekly_liveness"}))).status,403);
+ actor={sub:"w",userType:"worker"};assert.equal((await route.POST(req({action:"weekly_liveness"}))).status,501);
+});

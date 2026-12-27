@@ -275,8 +275,8 @@ export default function SettingsPage() {
 
   // ── SUBMIT BUG REPORT ──
   const handleSubmitBug = async () => {
-    if (!bugDescription.trim()) {
-      showToast("Please describe the bug");
+    if (bugDescription.trim().length<10) {
+      showToast("Describe the issue in at least 10 characters");
       return;
     }
 

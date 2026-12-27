@@ -71,6 +71,8 @@ export async function POST(req: NextRequest) {
         password_hash: passwordHash,
         password_set_at: new Date().toISOString(),
         user_type: userType,
+        city: typeof body.city==="string"?body.city.trim().slice(0,100)||null:null,
+        area: typeof body.serviceArea==="string"?body.serviceArea.trim().slice(0,200)||null:null,
         language: body.language === 'ta' ? 'ta' : 'en',
         is_active: true,
       })

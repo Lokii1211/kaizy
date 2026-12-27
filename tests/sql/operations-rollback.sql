@@ -1,0 +1,34 @@
+begin;
+do $$
+declare h uuid; w uuid; outsider uuid; a uuid; b uuid; c uuid:=gen_random_uuid(); s jsonb; before_status text;
+begin
+ insert into users(phone,user_type,is_active) values('qa'||substr(gen_random_uuid()::text,1,8),'hirer',true) returning id into h;
+ insert into users(phone,user_type,is_active) values('qa'||substr(gen_random_uuid()::text,1,8),'worker',true) returning id into w;
+ insert into users(phone,user_type,is_active) values('qa'||substr(gen_random_uuid()::text,1,8),'hirer',true) returning id into outsider;
+ insert into users(phone,user_type,is_active) values('qa'||substr(gen_random_uuid()::text,1,8),'hirer',true) returning id into a;
+ insert into worker_profiles(id,trade_primary,is_online,is_available) values(w,'plumber',true,true);
+ insert into bookings(hirer_id,worker_id,status) values(h,w,'accepted') returning id into b;
+ insert into ops_admin_members(user_id) values(a);
+ if has_table_privilege('anon','public.ops_cases','SELECT') or has_table_privilege('authenticated','public.ops_admin_members','SELECT') or has_function_privilege('anon','public.kaizy_ops_create_case(uuid,uuid,uuid,text,text)','EXECUTE') or has_table_privilege('service_role','public.ops_admin_members','INSERT') then raise exception 'Privilege leak';end if;
+ set local role service_role;
+ s:=kaizy_ops_create_case(outsider,c,b,'quality','Fixture complaint outside booking');
+ if s->>'error'<>'forbidden' then raise exception 'Foreign booking';end if;
+ s:=kaizy_ops_create_case(h,c,b,'quality','Fixture complaint for test');
+ if s->>'status'<>'open' then raise exception 'Case creation';end if;
+ s:=kaizy_ops_create_case(h,c,b,'quality','Fixture complaint for test');
+ if s->>'reused'<>'true' or (select count(*) from ops_cases where id=c)<>1 then raise exception 'Idempotency';end if;
+ if kaizy_ops_case_decide(outsider,c,'open','resolved','Bad actor')->>'error'<>'forbidden' then raise exception 'Admin bypass';end if;
+ if kaizy_ops_case_decide(a,c,'open','in_review','Checking records')->>'status'<>'in_review' then raise exception 'Case review';end if;
+ if kaizy_ops_case_decide(a,c,'open','resolved','Outdated update')->>'error'<>'conflict' then raise exception 'Concurrency conflict';end if;
+ if kaizy_ops_case_decide(a,c,'in_review','resolved','Resolved fixture')->>'status'<>'resolved' then raise exception 'Resolution';end if;
+ select status into before_status from bookings where id=b;
+ if before_status<>'accepted' then raise exception 'Case modified booking';end if;
+ if kaizy_ops_worker_review(a,w,'unreviewed','reviewed','Profile reviewed')->>'status'<>'reviewed' then raise exception 'Profile review';end if;
+ if (select aadhaar_verified from worker_profiles where id=w) is true then raise exception 'False KYC';end if;
+ if (select count(*) from ops_audit where actor_id=a)<>3 then raise exception 'Audit missing';end if;
+ if kaizy_ops_overview(outsider)->>'error'<>'forbidden' then raise exception 'Overview leak';end if;
+ if jsonb_typeof(kaizy_ops_overview(a)->'cities')<>'array' then raise exception 'Overview stats';end if;
+ reset role;
+end $$;
+select true as isolated_operations_pass;
+rollback;

@@ -1,256 +1,57 @@
 "use client";
-import { useState, useEffect } from "react";
+import {useEffect,useState,useCallback,useRef} from "react";
 import Link from "next/link";
-
-// ============================================================
-// ADMIN DASHBOARD — Founder-level operations view
-// Revenue, users, bookings, real-time metrics
-// ============================================================
-
-interface AdminStats {
-  users: { total: number; workers: number; customers: number; workersOnline: number };
-  bookings: { total: number; today: number; thisWeek: number; completed: number; pending: number; cancelled: number };
-  revenue: { totalCommission: number; paidCommission: number; pendingCommission: number; commissionPerJob: number; estimatedMonthly: number };
-  recentBookings: Array<{ id: string; status: string; created_at: string; total_amount: number }>;
-  generatedAt: string;
-}
-
-const statusColors: Record<string, string> = {
-  pending: "#F59E0B", accepted: "#3B82F6", in_progress: "#FF6B00",
-  completed: "#22C55E", cancelled: "#EF4444", paid: "#10B981",
-};
-
-export default function AdminDashboard() {
-  const [stats, setStats] = useState<AdminStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<"forbidden" | "failed" | null>(null);
-
-  const fetchStats = async () => {
-    try {
-      const res = await fetch("/api/admin/stats");
-      const json = await res.json();
-      if (json.success && json.data) {
-        setStats(json.data);
-        setError(null);
-      } else if ([401,403].includes(res.status)) {
-        setError("forbidden");
-      } else {
-        setError("failed");
-      }
-    } catch (e) {
-      console.error("[admin]", e);
-      setError("failed");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => { fetchStats(); }, []);
-
-  const refresh = () => { setError(null); setRefreshing(true); fetchStats(); };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen pb-20" style={{ background: "var(--bg-app)" }}>
-        <div className="px-5 pt-5 pb-3">
-          <div className="w-40 h-5 rounded-full skeleton mb-5" />
-        </div>
-        <div className="grid grid-cols-2 gap-3 px-5 mb-5">
-          <div className="rounded-[18px] skeleton" style={{ height: 100 }} />
-          <div className="rounded-[18px] skeleton" style={{ height: 100 }} />
-          <div className="rounded-[18px] skeleton" style={{ height: 100 }} />
-          <div className="rounded-[18px] skeleton" style={{ height: 100 }} />
-        </div>
-        <div className="px-5 space-y-3">
-          <div className="rounded-[18px] skeleton" style={{ height: 120 }} />
-          <div className="rounded-[18px] skeleton" style={{ height: 120 }} />
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="min-h-screen flex items-center justify-center px-6" style={{ background: "var(--bg-app)" }}>
-        <div className="text-center">
-          <p className="text-[40px] mb-3">{error === "forbidden" ? "🔒" : "⚠️"}</p>
-          <p className="text-[15px] font-black tracking-tight" style={{ color: "var(--text-1)", fontFamily: "'Epilogue', sans-serif" }}>
-            {error === "forbidden" ? "You don't have admin access" : "Failed to load stats"}
-          </p>
-          <p className="text-[11px] mt-1.5 font-medium" style={{ color: "var(--text-3)" }}>
-            {error === "forbidden" ? "This area is restricted to Kaizy admins." : "Something went wrong while fetching the dashboard."}
-          </p>
-          {error === "failed" && (
-            <button onClick={refresh} disabled={refreshing}
-                    className="inline-block mt-6 rounded-[16px] px-6 py-3.5 text-[12px] font-bold text-white active:scale-95 transition-transform"
-                    style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)", opacity: refreshing ? 0.6 : 1 }}>
-              {refreshing ? "Retrying..." : "Retry"}
-            </button>
-          )}
-          {error === "forbidden" && (
-            <Link href="/settings"
-                  className="inline-block mt-6 rounded-[16px] px-6 py-3.5 text-[12px] font-bold text-white active:scale-95 transition-transform"
-                  style={{ background: "var(--gradient-cta)", boxShadow: "var(--shadow-brand)" }}>
-              Back to Settings
-            </Link>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  const s = stats;
-
-  return (
-    <div className="kaizy-workspace min-h-screen pb-24" style={{ background: "var(--bg-app)" }}>
-      {/* Header */}
-      <div className="px-4 pt-4 pb-3" style={{ background: "#092e25" }}>
-        <div className="flex justify-between items-center mb-3">
-          <div>
-            <p className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>KAIZY ADMIN</p>
-            <h1 className="text-[20px] font-black text-white">Operations</h1>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={refresh} aria-label="Refresh data" className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
-                    style={{ background: "rgba(255,255,255,0.1)" }}>
-              <span className="text-[16px]" style={{ animation: refreshing ? "spin 1s linear infinite" : "none" }}>🔄</span>
-            </button>
-            <Link href="/settings" aria-label="Settings" className="w-9 h-9 rounded-full flex items-center justify-center"
-                  style={{ background: "rgba(255,255,255,0.1)" }}>
-              <span className="text-[16px]">⚙️</span>
-            </Link>
-          </div>
-        </div>
-
-        {/* Revenue Hero */}
-        <div className="rounded-2xl p-4 text-center" style={{ background: "rgba(255,255,255,0.06)", backdropFilter: "blur(10px)", border: "1px solid rgba(255,255,255,0.08)" }}>
-          <p className="text-[10px] font-bold" style={{ color: "var(--text-3)" }}>RECORDED COMMISSION · LAST 30 DAYS</p>
-          <p className="text-[36px] font-black" style={{ color: "#22C55E" }}>
-            ₹{(s?.revenue.totalCommission || 0).toLocaleString("en-IN")}
-          </p>
-          <p className="text-[10px]" style={{ color: "var(--text-3)" }}>
-            ₹{(s?.revenue.paidCommission || 0).toLocaleString("en-IN")} paid ·
-            <span style={{ color: "#F59E0B" }}> ₹{s?.revenue.pendingCommission || 0} pending</span>
-          </p>
-        </div>
-      </div>
-
-      {/* User Stats */}
-      <div className="px-4 mt-4">
-        <p className="text-[10px] font-bold uppercase mb-2" style={{ color: "var(--text-3)", letterSpacing: 2 }}>Users</p>
-        <div className="grid grid-cols-4 gap-2">
-          {[
-            { v: s?.users.total || 0, l: "Total", c: "var(--text-1)", icon: "👥" },
-            { v: s?.users.workers || 0, l: "Workers", c: "var(--brand)", icon: "🔧" },
-            { v: s?.users.customers || 0, l: "Customers", c: "#3B82F6", icon: "🏠" },
-            { v: s?.users.workersOnline || 0, l: "Online", c: "var(--success)", icon: "🟢" },
-          ].map(stat => (
-            <div key={stat.l} className="rounded-xl p-3 text-center" style={{ background: "var(--bg-card)" }}>
-              <span className="text-[14px]">{stat.icon}</span>
-              <p className="text-[18px] font-black mt-1" style={{ color: stat.c }}>{stat.v}</p>
-              <p className="text-[8px] font-bold" style={{ color: "var(--text-3)" }}>{stat.l}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Booking Stats */}
-      <div className="px-4 mt-4">
-        <p className="text-[10px] font-bold uppercase mb-2" style={{ color: "var(--text-3)", letterSpacing: 2 }}>Bookings</p>
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { v: s?.bookings.today || 0, l: "Today", c: "var(--brand)" },
-            { v: s?.bookings.thisWeek || 0, l: "This Week", c: "#3B82F6" },
-            { v: s?.bookings.total || 0, l: "All Time", c: "var(--text-1)" },
-          ].map(stat => (
-            <div key={stat.l} className="rounded-xl p-3 text-center" style={{ background: "var(--bg-card)" }}>
-              <p className="text-[20px] font-black" style={{ color: stat.c }}>{stat.v}</p>
-              <p className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>{stat.l}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 mt-2">
-          {[
-            { v: s?.bookings.completed || 0, l: "Completed", c: "var(--success)" },
-            { v: s?.bookings.pending || 0, l: "Pending", c: "var(--warning)" },
-            { v: s?.bookings.cancelled || 0, l: "Cancelled", c: "var(--danger)" },
-          ].map(stat => (
-            <div key={stat.l} className="rounded-xl p-3 text-center" style={{ background: "var(--bg-card)" }}>
-              <p className="text-[16px] font-black" style={{ color: stat.c }}>{stat.v}</p>
-              <p className="text-[9px] font-bold" style={{ color: "var(--text-3)" }}>{stat.l}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Revenue Breakdown */}
-      <div className="px-4 mt-4">
-        <p className="text-[10px] font-bold uppercase mb-2" style={{ color: "var(--text-3)", letterSpacing: 2 }}>Revenue</p>
-        <div className="rounded-xl p-4" style={{ background: "var(--bg-card)" }}>
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Total Commission</span>
-              <span className="text-[14px] font-bold" style={{ color: "var(--success)" }}>₹{s?.revenue.totalCommission || 0}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Collected</span>
-              <span className="text-[14px] font-bold" style={{ color: "var(--brand)" }}>₹{s?.revenue.paidCommission || 0}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[11px]" style={{ color: "var(--text-2)" }}>Pending Collection</span>
-              <span className="text-[14px] font-bold" style={{ color: "var(--warning)" }}>₹{s?.revenue.pendingCommission || 0}</span>
-            </div>
-            <div className="pt-2" style={{ borderTop: "1px dashed rgba(255,255,255,0.04)" }}>
-              <div className="flex justify-between items-center">
-                <span className="text-[12px] font-bold" style={{ color: "var(--text-1)" }}>Projected Monthly</span>
-                <span className="text-[16px] font-black" style={{ color: "var(--success)" }}>
-                  ₹{((s?.bookings.thisWeek || 0) * 5 * 4.3).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Bookings */}
-      <div className="px-4 mt-4">
-        <p className="text-[10px] font-bold uppercase mb-2" style={{ color: "var(--text-3)", letterSpacing: 2 }}>Recent Activity</p>
-
-        {(!s?.recentBookings || s.recentBookings.length === 0) ? (
-          <div className="rounded-xl p-6 text-center" style={{ background: "var(--bg-card)" }}>
-            <p className="text-[32px] mb-2">📊</p>
-            <p className="text-[12px] font-bold" style={{ color: "var(--text-1)" }}>No bookings yet</p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {s.recentBookings.map(b => (
-              <div key={b.id} className="rounded-xl p-3 flex items-center gap-3"
-                   style={{ background: "var(--bg-card)" }}>
-                <div className="w-2 h-2 rounded-full shrink-0" style={{ background: statusColors[b.status] || "#999" }} />
-                <div className="flex-1 min-w-0">
-                  <p className="text-[11px] font-bold truncate" style={{ color: "var(--text-1)" }}>
-                    #{b.id.slice(0, 8)} · <span style={{ color: statusColors[b.status] || "var(--text-3)" }}>{b.status}</span>
-                  </p>
-                  <p className="text-[9px]" style={{ color: "var(--text-3)" }}>
-                    {new Date(b.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-                  </p>
-                </div>
-                <p className="text-[13px] font-black shrink-0" style={{ color: "var(--text-1)" }}>
-                  ₹{b.total_amount || "—"}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Last Updated */}
-      <p className="text-center text-[9px] mt-6 pb-4" style={{ color: "var(--text-3)" }}>
-        Last refreshed: {s?.generatedAt ? new Date(s.generatedAt).toLocaleTimeString("en-IN") : "—"}
-      </p>
-    </div>
-  );
+import {ShieldCheck,Users,MapPin,Inbox,Wallet,RefreshCw,ArrowLeft,ClipboardCheck,AlertCircle} from "lucide-react";
+import {useI18n} from "@/components/I18nProvider";
+import {bookingDate} from "@/lib/booking-view";
+type Overview={users:{total:number;workers:number;customers:number};online:number;bookings:{total:number;today:number;active:number;completed:number;cancelled:number};commission:{ledger30d:number;collected30d:number;outstanding:number};cases:{open:number;in_review:number;resolved:number};unreviewed:number;attention:number;cities:{city:string;workers:number;online:number}[];generatedAt:string};
+type Case={id:string;booking_id:string|null;requester_id:string;category:string;description:string;status:string;response:string|null;created_at:string};
+type Worker={id:string;trade_primary:string;is_online:boolean;is_available:boolean;total_jobs:number;users:{name:string;city:string};ops_worker_reviews:{status:string;note:string;reviewed_at:string}|{status:string;note:string;reviewed_at:string}[]|null};
+const money=(v:number)=>"₹"+Number(v).toLocaleString("en-IN",{maximumFractionDigits:2});
+export default function Admin(){
+ const {locale}=useI18n(),t=(en:string,ta:string)=>locale==="ta"?ta:en;
+ const [stats,setStats]=useState<Overview|null>(null),[access,setAccess]=useState<"loading"|"ready"|"signin"|"denied"|"failed">("loading"),[tab,setTab]=useState<"overview"|"cases"|"workers">("overview");
+ const [cases,setCases]=useState<Case[]>([]),[workers,setWorkers]=useState<Worker[]>([]),[filter,setFilter]=useState("open"),[offset,setOffset]=useState(0),[hasMore,setHasMore]=useState(false),[listError,setListError]=useState(false),[listLoading,setListLoading]=useState(false),[note,setNote]=useState(""),[selected,setSelected]=useState<string|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[revision,setRevision]=useState(0);
+ const lock=useRef(false);
+ const refresh=useCallback(async()=>{
+  try{const res=await fetch("/api/admin/stats",{cache:"no-store",signal:AbortSignal.timeout(15000)}),j=await res.json();
+   if(res.status===401||res.status===403){setStats(null);setCases([]);setWorkers([]);setAccess(res.status===401?"signin":"denied");return;}
+   if(!res.ok||!j.success)throw Error();setStats(j.data);setAccess("ready");
+  }catch{setStats(null);setAccess("failed");}
+ },[]);
+ useEffect(()=>{refresh();},[refresh,revision]);
+ useEffect(()=>{
+  if(access!=="ready"||tab==="overview")return;
+  const control=new AbortController();setListLoading(true);setListError(false);setSelected(null);setNote("");setMessage("");
+  fetch("/api/admin/"+tab+"?offset="+offset+"&status="+encodeURIComponent(filter),{cache:"no-store",signal:control.signal}).then(async res=>{
+   const j=await res.json();if(!res.ok||!j.success)throw Error();if(control.signal.aborted)return;
+   if(tab==="cases")setCases(j.data.items);else setWorkers(j.data.items);setHasMore(j.data.hasMore);
+  }).catch(()=>{if(!control.signal.aborted){setListError(true);setCases([]);setWorkers([]);}}).finally(()=>{if(!control.signal.aborted)setListLoading(false);});
+  return()=>control.abort();
+ },[access,tab,filter,offset,revision]);
+ const choose=(x:typeof tab)=>{setTab(x);setOffset(0);setSelected(null);setNote("");setMessage("");};
+ async function decide(id:string,expected:string,status:string){
+  if(lock.current||note.trim().length<3)return;lock.current=true;setBusy(true);setMessage("");
+  try{const res=await fetch("/api/admin/"+tab,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,expected,status,note}),signal:AbortSignal.timeout(15000)});const j=await res.json();if(!res.ok||!j.success)throw Error();setSelected(null);setNote("");setRevision(x=>x+1);}
+  catch{setMessage(t("Update not confirmed. Refresh before retrying.","மாற்றம் உறுதியாகவில்லை. புதுப்பிக்கவும்."));}
+  finally{lock.current=false;setBusy(false);}
+ }
+ const listPage=<div className="khistory-actions"><button className="khistory-secondary" disabled={offset===0||listLoading} onClick={()=>setOffset(x=>Math.max(0,x-20))}>{t("Previous","முந்தைய")}</button><button className="khistory-secondary" disabled={!hasMore||listLoading} onClick={()=>setOffset(x=>x+20)}>{t("Next","அடுத்து")}</button></div>;
+ const edit=(id:string,status:string,opts:[string,string][])=>selected===id?<div className="ops-edit"><textarea className="ops-input" rows={3} maxLength={2000} value={note} onChange={e=>setNote(e.target.value)} placeholder={tab==="cases"?t("Response visible to requester","புகாரளித்தவருக்கு பதில்"):t("Internal review note (no ID numbers)","உள் ஆய்வு குறிப்பு")} aria-label={t("Review note","ஆய்வு குறிப்பு")}/><div className="khistory-actions">{opts.map(([s,v])=><button key={s} className="khistory-primary" disabled={busy||note.trim().length<3} onClick={()=>decide(id,status,s)}>{v}</button>)}<button className="khistory-secondary" disabled={busy} onClick={()=>{setSelected(null);setNote("");}}>{t("Cancel","ரத்து")}</button></div>{message&&<p role="alert">{message}</p>}</div>:<button className="khistory-secondary" onClick={()=>{setSelected(id);setNote("");setMessage("");}}>{t("Review","ஆய்வு")}</button>;
+ return <section className="kaizy-workspace kops">
+  <header className="ops-head"><div className="ops-brand"><ShieldCheck size={26}/><div><span>KAIZY / OPERATIONS</span><h1>{t("Founder console","நிறுவனர் நிர்வாகம்")}</h1></div></div><div className="ops-head-actions"><Link href="/" aria-label={t("Home","முகப்பு")} className="khistory-refresh"><ArrowLeft size={20}/></Link><button aria-label={t("Refresh","புதுப்பி")} className="khistory-refresh" onClick={()=>setRevision(x=>x+1)}><RefreshCw size={18}/></button></div></header>
+  {access==="loading"?<div className="khistory-card" role="status">{t("Checking founder access…","நிர்வாக அனுமதியைச் சரிபார்க்கிறது…")}</div>:access==="signin"?<div className="khistory-card"><h2>{t("Founder sign-in required","நிறுவனர் உள்நுழைவு தேவை")}</h2><Link className="khistory-primary" href="/login?redirect=%2Fadmin">{t("Sign in again","மீண்டும் உள்நுழை")}</Link></div>:access==="denied"?<div className="khistory-card"><h2>{t("Restricted workspace","கட்டுப்படுத்தப்பட்ட பகுதி")}</h2><p>{t("Only the designated founder account can access operations.","நியமிக்கப்பட்ட நிறுவனர் கணக்கிற்கு மட்டுமே அனுமதி.")}</p><Link className="khistory-secondary" href="/settings">{t("Account settings","கணக்கு அமைப்புகள்")}</Link></div>:access==="failed"?<div className="khistory-notice" role="alert">{t("Operations data unavailable. Refresh to try again.","தரவு கிடைக்கவில்லை. மீண்டும் முயலவும்.")}</div>:stats&&<>
+   <nav aria-label="Operations" className="ops-tabs">{([["overview",t("Overview","கண்ணோட்டம்")],["workers",t("Workers","பணியாளர்கள்")],["cases",t("Support cases","புகார்கள்")]] as const).map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}</nav>
+   {tab==="overview"&&<>
+    <p className="ops-muted">{t("Updated","புதுப்பிப்பு")}: {bookingDate(stats.generatedAt,locale==="ta")}</p>
+    <div className="ops-grid">{[[Users,t("Active accounts","செயலில் உள்ள கணக்குகள்"),stats.users.total],[MapPin,t("Available online","ஆன்லைன் பணியாளர்கள்"),stats.online],[ClipboardCheck,t("Today's bookings","இன்றைய பதிவுகள்"),stats.bookings.today],[Inbox,t("Open support","திறந்த புகார்கள்"),stats.cases.open+stats.cases.in_review]].map(([Icon,label,value],i)=>{const Glyph=Icon as typeof Users;return <article className="ops-metric" key={i}><Glyph size={20}/><p>{String(label)}</p><strong>{String(value)}</strong></article>})}</div>
+    <article className="khistory-card"><h2><Wallet size={20}/>{t("Commission ledger","கமிஷன் கணக்கு")}</h2><div className="ops-stat"><span>{t("Recorded · last 30 days","பதிவு · 30 நாட்கள்")}</span><strong>{money(stats.commission.ledger30d)}</strong></div><div className="ops-stat"><span>{t("Collected · last 30 days","பெறப்பட்டது · 30 நாட்கள்")}</span><strong>{money(stats.commission.collected30d)}</strong></div><div className="ops-stat"><span>{t("Outstanding · all time","நிலுவை · மொத்தம்")}</span><strong>{money(stats.commission.outstanding)}</strong></div><p className="ops-muted">{t("Ledger amounts, not profit or bank settlement.","கணக்குப் பதிவுகள்; லாபம் அல்லது வங்கி வரவு அல்ல.")}</p></article>
+    <article className="khistory-card"><h2><AlertCircle size={20}/>{t("Requires attention","கவனம் தேவை")}</h2><button className="ops-stat ops-link" onClick={()=>choose("workers")}><span>{t("Profiles not reviewed","ஆய்வு செய்யாத சுயவிவரங்கள்")}</span><strong>{stats.unreviewed}</strong></button><button className="ops-stat ops-link" onClick={()=>choose("cases")}><span>{t("Open / in review cases","திறந்த புகார்கள்")}</span><strong>{stats.cases.open+stats.cases.in_review}</strong></button><div className="ops-stat"><span>{t("Completed, payment pending (non-test)","முடிந்த வேலை · கட்டணம் நிலுவை")}</span><strong>{stats.attention}</strong></div><p className="ops-muted">{t("Review signals only. No automatic fraud verdict.","ஆய்வுக்கான தகவல் மட்டும்; மோசடி தீர்ப்பு அல்ல.")}</p></article>
+    <article className="khistory-card"><h2>{t("Booking activity","பதிவு செயல்பாடு")}</h2><div className="ops-stat"><span>{t("All bookings","மொத்த பதிவுகள்")}</span><strong>{stats.bookings.total}</strong></div><div className="ops-stat"><span>{t("Active","செயலில்")}</span><strong>{stats.bookings.active}</strong></div><div className="ops-stat"><span>{t("Completed","முடிந்தது")}</span><strong>{stats.bookings.completed}</strong></div><div className="ops-stat"><span>{t("Cancelled / refunded","ரத்து / திருப்பி அளிப்பு")}</span><strong>{stats.bookings.cancelled}</strong></div></article>
+    <article className="khistory-card"><h2>{t("Coverage by profile city","நகர வாரியான பணியாளர்கள்")}</h2><p className="ops-muted">{t("Self-reported city, not verified district coverage.","சுயமாக அளித்த நகரம்; உறுதிசெய்யப்பட்ட மாவட்டம் அல்ல.")}</p>{stats.cities.length?stats.cities.map(c=><div className="ops-stat" key={c.city}><span>{c.city}</span><strong>{c.online} / {c.workers}</strong></div>):<p>{t("No worker profiles yet","பணியாளர் சுயவிவரங்கள் இல்லை")}</p>}</article>
+   </>}
+   {tab==="cases"&&<><label className="ops-filter">{t("Status","நிலை")}<select className="ops-input" value={filter} onChange={e=>{setFilter(e.target.value);setOffset(0);}}>{[["open",t("Open","திறந்தது")],["in_review",t("In review","ஆய்வில்")],["resolved",t("Resolved","முடிந்தது")],["all",t("All","அனைத்தும்")]].map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>{listLoading?<p role="status">{t("Loading cases…","புகார்கள் ஏற்றப்படுகின்றன…")}</p>:listError?<p role="alert">{t("Could not load cases. Refresh.","புகார்களை ஏற்ற முடியவில்லை.")}</p>:cases.length?cases.map(c=><article className="khistory-card" key={c.id}><div className="ops-stat"><h2>{c.category.replaceAll("_"," ")}</h2><span className="ops-chip">{c.status.replaceAll("_"," ")}</span></div><p className="ops-muted">#{c.id.slice(0,8)} · {bookingDate(c.created_at,locale==="ta")}</p>{c.booking_id&&<p className="ops-muted">{t("Booking","பதிவு")}: {c.booking_id}</p>}<p className="ops-wrap">{c.description}</p>{c.response&&<p className="ops-wrap">{t("Latest response","கடைசி பதில்")}: {c.response}</p>}{c.status!=="resolved"&&edit(c.id,c.status,[...(c.status==="open"?[["in_review",t("Start review","ஆய்வு தொடங்கு")]] as [string,string][]:[]),["resolved",t("Resolve case","புகாரை முடி")]])}</article>):<div className="khistory-empty">{t("No cases in this queue","இந்த நிலையில் புகார்கள் இல்லை")}</div>}{listPage}</>}
+   {tab==="workers"&&<><div className="khistory-notice">{t("Profile review is an internal operations decision, not verified identity or KYC approval. Do not enter document numbers.","இது உள் சுயவிவர ஆய்வு மட்டுமே; அடையாளச் சரிபார்ப்பு அல்ல.")}</div>{listLoading?<p role="status">{t("Loading workers…","பணியாளர்கள் ஏற்றப்படுகின்றனர்…")}</p>:listError?<p role="alert">{t("Could not load workers. Refresh.","பணியாளர்களை ஏற்ற முடியவில்லை.")}</p>:workers.length?workers.map(w=>{const r=Array.isArray(w.ops_worker_reviews)?w.ops_worker_reviews[0]:w.ops_worker_reviews;const status=r?.status||"unreviewed";return <article className="khistory-card" key={w.id}><div className="ops-stat"><h2>{w.users?.name||t("Worker","பணியாளர்")}</h2><span className="ops-chip">{w.is_online&&w.is_available?t("Available","கிடைக்கிறார்"):t("Unavailable","கிடைக்கவில்லை")}</span></div><p>{w.trade_primary} · {w.users?.city||t("City not set","நகரம் இல்லை")}</p><p className="ops-muted">{status.replaceAll("_"," ")} · {w.total_jobs||0} {t("jobs","வேலைகள்")}</p>{r?.note&&<p className="ops-wrap">{r.note}</p>}{edit(w.id,status,[["reviewed",t("Mark reviewed","ஆய்வு முடிந்தது")],["needs_follow_up",t("Needs follow-up","தொடர் ஆய்வு")]])}</article>}):<div className="khistory-empty">{t("No worker profiles","பணியாளர் சுயவிவரங்கள் இல்லை")}</div>}{listPage}</>}
+  </>}
+ </section>;
 }

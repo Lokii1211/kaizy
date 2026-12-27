@@ -1,39 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
-import { getUserFromRequest } from "@/lib/auth";
-
-// ═══════════════════════════════════════════════════════
-// POST /api/support/bug-report — Save user bug report
-// ═══════════════════════════════════════════════════════
-
-export async function POST(req: NextRequest) {
-  try {
-    const jwt = await getUserFromRequest(req.cookies);
-    const userId = jwt?.sub || null;
-
-    const body = await req.json().catch(() => ({}));
-    const { category = "General", description = "", screenshotUrl = null } = body;
-
-    if (typeof description!=="string"||!description.trim()||description.length>4000) {
-      return NextResponse.json({ success: false, error: "Description is required" }, { status: 400 });
-    }
-
-    const supabase = getSupabase();
-    const {error}=await supabase.from("bug_reports").insert({
-      user_id: userId,
-      category,
-      description: description.trim(),
-      screenshot_url: screenshotUrl,
-      created_at: new Date().toISOString(),
-    });
-
-    if(error)return NextResponse.json({success:false,error:"Could not save report"},{status:503});
-    return NextResponse.json({
-      success: true,
-      message: "Bug report submitted. Thank you for helping improve Kaizy!",
-    });
-  } catch (error) {
-    console.error("[POST /api/support/bug-report error]", error);
-    return NextResponse.json({ success: false, error: "Failed to submit bug report" }, { status: 500 });
-  }
+import {NextRequest} from "next/server";
+import {getSupabase} from "@/lib/supabase";
+import {getUserFromRequest} from "@/lib/auth";
+import {reply,rpcResult,unavailable} from "@/lib/ops";
+export async function POST(req:NextRequest){
+ try{
+  const user=await getUserFromRequest(req.cookies);if(!user)return reply("Sign in required",401);
+  const body=await req.json().catch(()=>null);
+  if(!body||typeof body.description!=="string"||body.description.trim().length<10||body.description.length>3800)return reply("Describe the issue in at least 10 characters",400);
+  const category=typeof body.category==="string"?body.category.slice(0,100):"General";
+  const {data,error}=await getSupabase().rpc("kaizy_ops_create_case",{p_actor:user.sub,p_id:crypto.randomUUID(),p_booking:null,p_category:"bug",p_description:category+": "+body.description.trim()});
+  return rpcResult(data,error);
+ }catch{return unavailable();}
 }

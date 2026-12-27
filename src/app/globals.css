@@ -709,3 +709,32 @@ body, .theme-transition, .theme-transition * {
 .ksos-dispatch{width:100%;min-height:54px;background:#c72130;color:white;border-radius:16px;font-weight:800;padding:12px}
 .ksos button:disabled{opacity:.5}
 .ksos{padding-bottom:calc(7rem + env(safe-area-inset-bottom))}
+
+/* Operations and support use the existing Kaizy brand, not a separate generic theme. */
+.desktop-content-col:has(.kops){max-width:920px!important}
+.kops{padding:clamp(14px,3vw,30px);padding-bottom:calc(6rem + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px;min-width:0;color:var(--text-1)}
+.ops-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ops-brand{display:flex;align-items:center;gap:12px;min-width:0}
+.ops-brand>svg{color:#2c8166;flex:none}
+.ops-brand span{font-size:10px;letter-spacing:.12em;font-weight:800;color:var(--text-2)}
+.ops-brand h1{font-size:clamp(19px,4vw,28px);font-weight:900;line-height:1.2;overflow-wrap:anywhere}
+.ops-head-actions{display:flex;align-items:center;gap:6px}
+.ops-tabs{display:flex;gap:6px;overflow-x:auto;border:1px solid var(--border-1);background:var(--bg-card);padding:5px;border-radius:14px}
+.ops-tabs button{flex:1;min-width:fit-content;padding:11px 10px;border-radius:10px;font-size:13px;font-weight:700;min-height:44px}
+.ops-tabs button[aria-pressed=true]{background:#092e25;color:#d8f9ab}
+.ops-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ops-metric{min-width:0;background:var(--bg-card);border:1px solid var(--border-1);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:9px}
+.ops-metric>svg{color:#2c8166}
+.ops-metric p,.ops-muted{font-size:13px;color:var(--text-2);overflow-wrap:anywhere}
+.ops-metric strong{font-size:clamp(25px,5vw,34px);font-weight:900;line-height:1.2}
+.kops h2{font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.ops-stat{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;padding:8px 0;border-bottom:1px solid var(--border-1)}
+.ops-stat span,.ops-stat strong{overflow-wrap:anywhere;font-size:14px}
+.ops-stat strong{text-align:right;white-space:normal}
+.ops-link{width:100%;text-align:left;min-height:44px}
+.ops-chip{padding:4px 9px;border-radius:10px;background:var(--bg-app);color:var(--text-2);border:1px solid var(--border-1);font-size:12px;font-weight:700;text-align:right}
+.ops-wrap{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.ops-filter,.ops-edit{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:14px;font-weight:650}
+.ops-input{min-height:46px;width:100%;min-width:0;border:1px solid var(--border-2);border-radius:12px;background:var(--bg-app);color:var(--text-1);padding:12px;font-size:16px;resize:vertical}
+.kops button:disabled{opacity:.5}
+@media(min-width:768px){.ops-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}

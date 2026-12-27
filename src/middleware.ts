@@ -113,14 +113,9 @@ export async function middleware(req: NextRequest) {
     return forward(req, jwt);
   }
 
-  // ── 4. Handle /login route: skip if already authenticated ──
-  if (pathname === '/login') {
-    if (isAuthenticated && userType) {
-      const dest = userType === 'worker' ? '/dashboard/worker' : '/dashboard/hirer';
-      return NextResponse.redirect(new URL(dest, req.url));
-    }
-    return forward(req, jwt);
-  }
+  // A signed cookie may belong to a deleted account. Allow explicit re-login
+  // and registration instead of trapping the user in a stale-session redirect.
+  if (pathname === '/login') return forward(req, jwt);
 
   // ── 5. Handle root / route: instant role dispatch ──
   if (pathname === '/') {

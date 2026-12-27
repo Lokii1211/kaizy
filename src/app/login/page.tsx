@@ -16,11 +16,12 @@ const skillsList=[
 ];
 function LoginContent(){
  const params=useSearchParams();
+ const founder=params.get("redirect")==="/admin";
  const {locale}=useI18n();
  const t=(en:string,ta:string)=>locale==="ta"?ta:en;
- const [mode,setMode]=useState<Mode>(params.get("mode")==="signup"?"signup":"login");
+ const [mode,setMode]=useState<Mode>(!founder&&params.get("mode")==="signup"?"signup":"login");
  const [role,setRole]=useState<Role>(params.get("role")==="worker"?"worker":"hirer");
- const [useEmail,setUseEmail]=useState(false),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[name,setName]=useState("");
+ const [useEmail,setUseEmail]=useState(founder),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[name,setName]=useState("");
  const [password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[visible,setVisible]=useState(false);
  const [city,setCity]=useState(""),[address,setAddress]=useState(""),[skills,setSkills]=useState<string[]>([]),[serviceArea,setServiceArea]=useState(""),[experience,setExperience]=useState("");
  const [loading,setLoading]=useState(false),[error,setError]=useState("");
@@ -52,14 +53,14 @@ function LoginContent(){
   <div className="kaizy-auth-layout">
    <aside className="kaizy-auth-hero">
      <p className="kaizy-auth-eyebrow">{t("Local services · Tamil Nadu","உள்ளூர் சேவைகள் · தமிழ்நாடு")}</p>
-     <h1>{signup?t("Join your neighbourhood network","உங்கள் உள்ளூர் சேவை வலையமைப்பில் இணையுங்கள்"):t("Help is closer than you think.","உதவி உங்கள் அருகிலேயே.")}</h1>
-     <p>{t("Find skilled workers or discover new jobs near you.","திறமையான பணியாளர்களையும் அருகிலுள்ள வேலைகளையும் கண்டறியுங்கள்.")}</p>
+     <h1>{founder?t("Founder workspace","நிறுவனர் நிர்வாகம்"):signup?t("Join your neighbourhood network","உங்கள் உள்ளூர் சேவை வலையமைப்பில் இணையுங்கள்"):t("Help is closer than you think.","உதவி உங்கள் அருகிலேயே.")}</h1>
+     <p>{founder?t("Sign in with the designated founder account.","நியமிக்கப்பட்ட நிறுவனர் கணக்கில் உள்நுழையவும்."):t("Find skilled workers or discover new jobs near you.","திறமையான பணியாளர்களையும் அருகிலுள்ள வேலைகளையும் கண்டறியுங்கள்.")}</p>
      <img src="/oor.svg" alt="" className="kaizy-auth-art"/>
    </aside>
    <section className="kaizy-auth-panel" aria-label={t("Account","கணக்கு")}>
     <div className="kaizy-auth-tabs" role="group" aria-label={t("Account action","கணக்கு செயல்பாடு")}>
      <button type="button" disabled={loading} aria-pressed={!signup} onClick={()=>switchMode("login")}>{t("Log in","உள்நுழை")}</button>
-     <button type="button" disabled={loading} aria-pressed={signup} onClick={()=>switchMode("signup")}>{t("Register","பதிவு செய்")}</button>
+     <button type="button" disabled={loading||founder} aria-pressed={signup} onClick={()=>switchMode("signup")}>{t("Register","பதிவு செய்")}</button>
     </div>
     <h2>{signup?t("Create your account","உங்கள் கணக்கை உருவாக்குங்கள்"):t("Welcome back","மீண்டும் வருக")}</h2>
     <form onSubmit={submit} className="kaizy-auth-form">
