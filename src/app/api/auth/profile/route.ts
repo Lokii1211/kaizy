@@ -70,8 +70,6 @@ export async function POST(request: NextRequest) {
           landmark: landmark || "",
           latitude: lat!=null ? Number(lat) : null,
           longitude: lng!=null ? Number(lng) : null,
-          is_primary: true,
-          is_default: true,
         },
         { onConflict: "user_id,label" }
       );

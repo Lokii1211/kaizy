@@ -33,7 +33,7 @@ function BookingContent() {
   const {locale}=useI18n();
   const l=(en:string,ta:string)=>locale==="ta"?ta:en;
   const {} = useTheme();
-  const { userType } = useAuth();
+  const { userType,user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { state, startSearch, selectWorker, confirmBooking, cancelBooking, resetBooking, calculatePricing } = useBooking();
@@ -104,16 +104,33 @@ function BookingContent() {
           selectedProblem,
           bookingMode,
           scheduledTime,
-          locationLabel,
-          locationCoords,
         })
       );
     } catch {}
-  }, [selectedTrade, selectedProblem, bookingMode, scheduledTime, locationLabel, locationCoords]);
+  }, [selectedTrade, selectedProblem, bookingMode, scheduledTime]);
 
+  const [savedAddresses,setSavedAddresses]=useState<Array<{id:string;label:string;address:string;landmark?:string|null;latitude:number|null;longitude:number|null;is_default:boolean}>>([]);
+  const [savedState,setSavedState]=useState<"loading"|"ready"|"error">("loading");
+  useEffect(()=>{
+    const c=new AbortController();
+    setSavedAddresses([]);setSavedState("loading");
+    if(!user?.id||userType!=="hirer")return()=>c.abort();
+    fetch("/api/saved-addresses",{cache:"no-store",signal:c.signal}).then(async r=>{const j=await r.json();if(!r.ok||!j.success||!Array.isArray(j.data))throw Error();if(!c.signal.aborted){setSavedAddresses(j.data);setSavedState("ready");}}).catch(()=>{if(!c.signal.aborted)setSavedState("error");});
+    return()=>c.abort();
+  },[user?.id,userType]);
   const [addressNotice,setAddressNotice] = useState("");
   const pointVersion=useRef(0);
 
+  const chooseSaved=(a:typeof savedAddresses[number])=>{
+    ++pointVersion.current;setAddressSearching(false);setAddressResults([]);setAddressNotice("");
+    setAddressQuery(a.address);setLocationLabel([a.address,a.landmark].filter(Boolean).join(", "));
+    const valid=a.latitude!=null&&a.longitude!=null&&Number.isFinite(Number(a.latitude))&&Number.isFinite(Number(a.longitude))&&Math.abs(Number(a.latitude))<=90&&Math.abs(Number(a.longitude))<=180;
+    setLocationCoords(valid?{lat:Number(a.latitude),lng:Number(a.longitude)}:null);setLocationVerified(valid);setShowAddressSearch(!valid);
+    if(!valid)setAddressNotice(l("This address has no saved GPS location. Find the address or attach GPS first.","இந்த முகவரிக்கு GPS இருப்பிடம் இல்லை. முகவரியைத் தேடவும் அல்லது GPS இணைக்கவும்."));
+  };
+  const carriedAddress=searchParams.get("addressId");
+  const appliedAddress=useRef<string|null>(null);
+  useEffect(()=>{if(!carriedAddress||appliedAddress.current===carriedAddress)return;const address=savedAddresses.find(a=>a.id===carriedAddress);if(address){appliedAddress.current=carriedAddress;chooseSaved(address);}},[carriedAddress,savedAddresses]);
   // Address search via Nominatim (no token needed, India-biased)
   const searchAddress = async (query: string) => {
     if (!query.trim() || query.length < 3) { setAddressResults([]); return; }
@@ -289,6 +306,9 @@ function BookingContent() {
             </div>
           )}
 
+          <div className="khistory-card mb-4"><div className="ops-head"><h2 className="font-bold">{l("Saved service addresses","சேமித்த சேவை முகவரிகள்")}</h2><Link href="/saved-addresses" className="khistory-secondary">{l("Manage","நிர்வகி")}</Link></div>
+            {savedState==="loading"?<p className="ops-muted">{l("Loading addresses…","முகவரிகள் ஏற்றப்படுகின்றன…")}</p>:savedState==="error"?<p role="alert" className="ops-muted">{l("Saved addresses unavailable. Search or use GPS below.","சேமித்த முகவரிகள் கிடைக்கவில்லை. கீழே தேடவும் அல்லது GPS பயன்படுத்தவும்.")}</p>:!savedAddresses.length?<p className="ops-muted">{l("No saved addresses. Search or use GPS below.","முகவரிகள் இல்லை. கீழே தேடவும் அல்லது GPS பயன்படுத்தவும்.")}</p>:[...savedAddresses].sort((a,b)=>Number(b.is_default)-Number(a.is_default)).map(a=><button key={a.id} type="button" className="ks-row" onClick={()=>chooseSaved(a)}><span className="ks-row-text"><strong>{a.label}{a.is_default?" · "+l("Default","இயல்புநிலை"):""}</strong><small>{a.address}</small><small>{a.latitude!=null&&a.longitude!=null?l("Saved location attached","இருப்பிடம் இணைக்கப்பட்டது"):l("Location required","இருப்பிடம் தேவை")}</small></span><span aria-hidden>→</span></button>)}
+          </div>
           {/* Location — Editable with Mapbox Geocoding */}
           <div className="rounded-[16px] p-4 mb-4" style={{ background: "var(--bg-card)", boxShadow: locationVerified ? "0 0 0 1.5px var(--success)" : "none" }}>
             <div className="flex items-center gap-2 mb-2">
@@ -296,7 +316,7 @@ function BookingContent() {
               <div className="flex-1">
                 <p className="text-[12px] font-bold" style={{ color: "var(--text-1)" }}>{locationLabel}</p>
                 <p className="text-[10px]" style={{ color: locationVerified ? "var(--success)" : "var(--text-3)" }}>
-                  {locationVerified ? "Location verified on map ✓" : "⚠️ Enter address to verify"}
+                  {locationVerified ? l("Service location selected","சேவை இருப்பிடம் தேர்வு") : l("Select service location","சேவை இருப்பிடம் தேர்வு செய்க")}
                 </p>
               </div>
               <button onClick={() => setShowAddressSearch(!showAddressSearch)}
@@ -332,6 +352,7 @@ function BookingContent() {
                   <div className="rounded-lg overflow-hidden" style={{ border: "1px solid var(--border-1)" }}>
                     {addressResults.map((result, i) => (
                       <button key={i} onClick={() => {
+                        ++pointVersion.current;setAddressSearching(false);
                         setLocationLabel(result.place_name.split(',').slice(0, 3).join(','));
                         setLocationCoords({ lat: result.center[1], lng: result.center[0] });
                         setLocationVerified(true);

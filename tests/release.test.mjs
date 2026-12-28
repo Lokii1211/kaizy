@@ -95,7 +95,7 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
       const filter=f=>{rows=rows.filter(f);return q;};
       const q={
         select(){return q;},order(k,{ascending=true}={}){rows=[...rows];if(!ascending)rows.reverse();return q;},
-        limit(x){rows=rows.slice(0,x);return q;},single(){one=true;return q;},maybeSingle(){return q.single();},
+        limit(x){rows=rows.slice(0,x);return q;},range(a,b){rows=rows.slice(a,b+1);return q;},single(){one=true;return q;},maybeSingle(){return q.single();},
         eq(k,v){return filter(r=>k==="users.is_active"?enrich(r).users.is_active===v:k==="jobs.status"?enrich(r).jobs.status===v:r[k]===v);},
         neq(k,v){return filter(r=>r[k]!==v);},is(k,v){return filter(r=>(r[k]??null)===v);},
         or(expr){return filter(r=>expr.split(",").some(c=>{const [k,,v]=c.split(".");return r[k]===v;}));},
@@ -109,6 +109,11 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
     },
     async rpc(name,p){
       if(name==="get_nearby_workers")return {data:table("worker_profiles").filter(w=>w.is_online&&w.trade_primary===p.trade_filter).map(w=>({...w,distance_km:1,eta_minutes:5}))};
+      if(name==="kaizy_set_default_address"){
+        const own=table("saved_locations").filter(r=>r.user_id===p.p_user);
+        if(!own.some(r=>r.id===p.p_address))return {data:false};
+        own.forEach(r=>{r.is_default=r.id===p.p_address;r.is_primary=r.is_default;});return {data:true};
+      }
       if(name==="kaizy_request_closure"){
         const u=table("users").find(r=>r.id===p.p_user);
         u.is_active=false;return {data:"pending_review"};
@@ -177,9 +182,22 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   assert.equal((await worker("saved-addresses")).data.length,0);
   await worker("saved-addresses",{id:address.id,label:"Work",address:"Wrong owner"},404);
   await worker("saved-addresses?id="+address.id,undefined,404,"DELETE");
+  await worker("saved-addresses",{id:address.id},404,"PATCH");
+  await customer("saved-addresses",{id:address.id},200,"PATCH");
+  assert.equal((await customer("saved-addresses")).data.filter(r=>r.is_default).length,1);
+  assert.equal((await customer("saved-addresses")).data.find(r=>r.is_default).id,address.id);
+  const home=table("saved_locations").find(r=>r.id!==address.id);
+  await customer("saved-addresses",{id:home.id},200,"PATCH");
+  assert.equal((await customer("saved-addresses")).data.find(r=>r.is_default).id,home.id);
   await customer("saved-addresses",{id:address.id,label:"Work",address:"Updated fixture"});
   await customer("saved-addresses?id="+address.id,undefined,200,"DELETE");
   assert.ok(!(await customer("saved-addresses")).data.some(r=>r.id===address.id));
+  const notice=add("notifications",{user_id:table("users").find(u=>u.user_type==="hirer").id,type:"BOOKING_ACCEPTED",title:"Fixture",is_read:false});
+  assert.ok((await customer("notifications?limit=30&offset=0")).data.some(n=>n.id===notice.id));
+  assert.equal((await worker("notifications?limit=30")).data.length,0);
+  await worker("notifications/read",{notificationId:notice.id},404,"PUT");
+  await customer("notifications/read",{notificationId:notice.id},200,"PUT");
+  assert.equal(notice.is_read,true);
   const registration={name:"QA worker",trade:"plumber",pricing:[{problem_type:"tap",price_min:300,price_max:400}]};
   await customer("auth/register-worker",registration,403);
   await worker("auth/register-worker",registration);

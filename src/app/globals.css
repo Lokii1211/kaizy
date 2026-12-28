@@ -754,3 +754,6 @@ body, .theme-transition, .theme-transition * {
 .ks-delete summary{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:44px;font-weight:750;color:var(--danger,#c52e3c);font-size:14px}.ks-delete[open]{display:grid;gap:12px}.ks-delete[open]>*+*{margin-top:12px}.ks-danger{width:100%;min-height:44px;border-radius:12px;background:#b52c3c;color:#fff;font-size:14px;font-weight:700;padding:10px}
 .ks-feedback{position:sticky;top:8px;z-index:10;box-shadow:0 6px 20px #0002}.ks-settings :is(button,a,input,summary):focus-visible{outline:2px solid #2c8166;outline-offset:3px}
 @media(min-width:740px){.ks-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Worker record and notification inbox share the account workspace. */
+.ks-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.ks-metrics>div{min-width:0;display:flex;flex-direction:column;gap:6px;padding:13px;background:var(--bg-surface);border-radius:14px;border:1px solid var(--border-1)}.ks-metrics strong{font-size:22px;font-weight:850;overflow-wrap:anywhere}.ks-metrics small{font-size:12px;color:var(--text-2)}.kn-notice .ks-row{padding:0;border:0;align-items:flex-start}.kn-unread{border-inline-start:4px solid #2c8166}.kn-dot{width:10px;height:10px;border-radius:50%;background:#2c8166;flex:none;margin-top:10px}.kn-notice .ops-wrap{font-size:14px;line-height:1.55}

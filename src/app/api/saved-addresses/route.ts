@@ -32,3 +32,11 @@ export async function DELETE(req:NextRequest){
  return error?fail("Could not delete address",503):data?ok(data):fail("Address not found",404);
  }catch{return fail("Could not delete address",503);}
 }
+export async function PATCH(req:NextRequest){
+ try{const user=await getUserFromRequest(req.cookies);if(!user)return fail("Sign in required",401);
+ const {id}=await req.json();if(!uuid(id))return fail("Invalid address",400);
+ const {data,error}=await getSupabase().rpc("kaizy_set_default_address",{p_user:user.sub,p_address:id});
+ if(error)return fail("Could not set default address",503);
+ return data===true?ok({id}):fail("Address not found",404);
+ }catch{return fail("Could not set default address",503);}
+}
