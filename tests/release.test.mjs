@@ -296,3 +296,11 @@ test("KYC rejects anonymous and never writes an unverified identity claim",async
  actor={sub:"h",userType:"hirer"};assert.equal((await route.POST(req({action:"weekly_liveness"}))).status,403);
  actor={sub:"w",userType:"worker"};assert.equal((await route.POST(req({action:"weekly_liveness"}))).status,501);
 });
+
+test("KaizyBot active booking lookup uses authenticated API and does not invent booking state",()=>{
+ const source=readFileSync("src/app/kaizybot/page.tsx","utf8");
+ assert.match(source,/fetch\("\/api\/bookings\?status=active&limit=1"/);
+ assert.doesNotMatch(source,/\.from\(["']bookings["']\)/);
+ assert.match(source,/You have no active bookings/);
+ assert.match(source,/Could not check your booking status/);
+});

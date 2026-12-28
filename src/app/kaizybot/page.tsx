@@ -5,8 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/stores/ThemeStore";
 import { useAuth } from "@/stores/AuthStore";
-import { getSupabase } from "@/lib/supabase";
-import { formatPrice } from "@/lib/formatters";
 
 // ============================================================
 // KONNECTBOT AI ASSISTANT — /kaizybot
@@ -137,7 +135,7 @@ export default function KonnectBotPage() {
       const fallbackMsg: ChatMessage = {
         id: `b-err-${Date.now()}`,
         sender: "bot",
-        text: "I'm having trouble connecting to the network right now, but you can always reach our 24/7 WhatsApp support!",
+        text: "I am having trouble connecting. You can open Help & disputes to submit a support case.",
         timestamp: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
       };
       setMessages((prev) => [...prev, fallbackMsg]);
@@ -154,38 +152,34 @@ export default function KonnectBotPage() {
     }
 
     if (actionType === "support") {
-      window.open("https://wa.me/919876500000?text=Hello%20Kaizy%20Support", "_blank");
+      router.push("/dispute");
       return;
     }
 
     if (actionType === "hirer_active_booking") {
       setIsTyping(true);
       try {
-        const supabase = getSupabase();
-        const { data: latest } = await supabase
-          .from("bookings")
-          .select("*, jobs(trade, problem_type), worker:worker_id(name)")
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (latest && latest.status !== "completed" && latest.status !== "cancelled") {
+        const res=await fetch("/api/bookings?status=active&limit=1",{cache:"no-store"});
+        const result=await res.json();
+        if(!res.ok||!result.success)throw Error("Could not load active booking");
+        const latest=result.data?.[0];
+        if (latest) {
           const msg: ChatMessage = {
             id: `b-act-${Date.now()}`,
             sender: "bot",
-            text: `You have an active booking with ${latest.worker?.name || "your captain"} for ${latest.jobs?.trade || "service"}. Current Status: '${latest.status.replace(/_/g, " ")}'.`,
+            text: `You have an active booking for ${latest.trade || "service"}. Current Status: '${latest.status.replace(/_/g, " ")}'.`,
             timestamp: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
             actionButton: {
               label: "Track Live Location 🧭",
-              url: `/hirer/tracking/${latest.id}`,
+              url: `/tracking?bookingId=${encodeURIComponent(latest.id)}`,
             },
           };
           setMessages((prev) => [...prev, msg]);
         } else {
-          handleSendMessage("Where is my worker / what is my active booking status?");
+          setMessages(prev=>[...prev,{id:`b-empty-${Date.now()}`,sender:"bot",text:"You have no active bookings. Check My bookings for your history.",timestamp:new Date().toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"}),actionButton:{label:"My bookings",url:"/my-bookings"}}]);
         }
       } catch {
-        handleSendMessage("What is my active booking status?");
+        setMessages(prev=>[...prev,{id:`b-error-${Date.now()}`,sender:"bot",text:"Could not check your booking status. Try again or open My bookings.",timestamp:new Date().toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"}),actionButton:{label:"My bookings",url:"/my-bookings"}}]);
       } finally {
         setIsTyping(false);
       }
