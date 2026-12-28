@@ -65,6 +65,7 @@ export default function ActiveJobPage() {
   const [dataLoading, setDataLoading] = useState(true);
   const [statusUpdating, setStatusUpdating] = useState(false);
 
+  const [gpsStatus,setGpsStatus]=useState<"checking"|"sent"|"error">("checking");
   // GPS tracking refs
   const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const [otpInput, setOtpInput] = useState("");
@@ -77,9 +78,14 @@ export default function ActiveJobPage() {
       clearInterval(gpsIntervalRef.current);
       return;
     }
+    let active=true,inFlight=false;
     const sendGPS = () => {
-      if (!navigator.geolocation) return;
+      if(!active||inFlight)return;
+      if (!navigator.geolocation){setGpsStatus("error");return;}
+      inFlight=true;
       navigator.geolocation.getCurrentPosition(pos => {
+        if(!active){inFlight=false;return;}
+        if(!Number.isFinite(pos.coords.accuracy)||pos.coords.accuracy>200){inFlight=false;setGpsStatus("error");return;}
         fetch("/api/tracking", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -88,14 +94,14 @@ export default function ActiveJobPage() {
             bookingId: job.bookingId,
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
-            speed: pos.coords.speed || 0,
+            speed: Math.max(0,(pos.coords.speed || 0)*3.6),
           }),
-        }).catch(() => {});
-      }, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+        }).then(async r=>{if(!r.ok||!(await r.json()).success)throw Error();if(active)setGpsStatus("sent");}).catch(()=>{if(active)setGpsStatus("error");}).finally(()=>{inFlight=false;});
+      }, () => {inFlight=false;if(active)setGpsStatus("error");}, { enableHighAccuracy: true, timeout: 8000,maximumAge:0 });
     };
     sendGPS();
     gpsIntervalRef.current = setInterval(sendGPS, 15000);
-    return () => clearInterval(gpsIntervalRef.current);
+    return () => {active=false;clearInterval(gpsIntervalRef.current);};
   }, [status, job?.bookingId]);
 
   // Diagnosis/quote state
@@ -268,6 +274,7 @@ export default function ActiveJobPage() {
         // Start tracking session when going en_route
         if (next === "en_route" && job.bookingId) {
           const pos=await new Promise<GeolocationPosition>((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:8000}));
+          if(!Number.isFinite(pos.coords.accuracy)||pos.coords.accuracy>200)throw Error();
           const start=await fetch("/api/tracking",{method:"POST",headers:{"Content-Type":"application/json"},
             body:JSON.stringify({action:"start",bookingId:job.bookingId,workerLat:pos.coords.latitude,workerLng:pos.coords.longitude})});
           if(!start.ok || !(await start.json()).success) throw Error();
@@ -493,7 +500,7 @@ export default function ActiveJobPage() {
           </p>
           <p className="text-[10px] font-medium" style={{ color: "var(--text-3)" }}>
             {status === "accepted" && "Tap below when you start heading to the customer"}
-            {status === "en_route" && `${job.distance} · ETA ${job.eta}`}
+            {status === "en_route" && (gpsStatus==="sent"?"GPS update sent":gpsStatus==="error"?"GPS unavailable — check permission and keep app open":"Checking GPS…")}
             {status === "arrived" && "Customer has been notified of your arrival"}
             {status === "in_progress" && "Mark job complete when finished"}
           </p>

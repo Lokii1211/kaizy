@@ -57,3 +57,27 @@ test("service worker notification click stays on Kaizy origin",async()=>{
     assert.equal(opened.pop(),expected);
   }
 });
+test("device diagnostics never send to another device or account",async()=>{
+ const sent=[];
+ const api=load("app/api/notifications/device/route",{
+  "next/server":{NextResponse:Response},
+  "@/lib/auth":{getUserFromRequest:async cookies=>cookies.user},
+  "@/lib/supabase":{supabaseAdmin:{from(){return {select(){return this;},eq(k,v){assert.equal(v,"owner");return this;},maybeSingle(){return {data:{fcm_token:JSON.stringify(subscription)}};}};}}},
+  "@/lib/push-subscription":validation,
+  "@/lib/push-server":{pushConfigured:()=>true,sendPushNotification:async(...args)=>{sent.push(args);return "accepted";}},
+  "@/lib/rateLimit":{checkRateLimit:()=>({allowed:true})}
+ });
+ const req=(action,endpoint,user={sub:"owner"})=>({cookies:{user},json:async()=>({action,endpoint})});
+ const unauth=await api.POST(req("test",subscription.endpoint,null));assert.equal(unauth.status,401);
+ const status=await api.POST(req("status",""));assert.deepEqual(await status.json(),{success:true,configured:true,registered:false,anotherDevice:true});
+ assert.equal((await api.POST(req("test","https://fcm.googleapis.com/other"))).status,409);
+ assert.equal(sent.length,0);
+ const result=await api.POST(req("test",subscription.endpoint));assert.equal(result.status,200);
+ assert.equal(sent[0][0],"owner");assert.equal(sent[0][4],subscription.endpoint);
+});
+test("provider failure is reported and test requires matching endpoint",async()=>{
+ const provider={setVapidDetails(){},async sendNotification(){throw Object.assign(Error("fixture"),{statusCode:503});}};
+ const api=load("lib/push-server",{"server-only":{},"./supabase":{supabaseAdmin:{from(){return {select(){return this;},eq(){return this;},single(){return {data:{fcm_token:JSON.stringify(subscription)}};}};}}},"./push-subscription":validation,"web-push":provider},{VAPID_PUBLIC_KEY:"fixture",VAPID_PRIVATE_KEY:"fixture",VAPID_SUBJECT:"mailto:fixture@example.invalid"});
+ assert.equal(await api.sendPushNotification("w","Test","Test","/", "wrong"),"wrong_device");
+ assert.equal(await api.sendPushNotification("w","Test","Test","/", subscription.endpoint),"delivery_failed");
+});

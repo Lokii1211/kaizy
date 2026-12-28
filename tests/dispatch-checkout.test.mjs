@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import crypto from 'node:crypto';
 
-function load(path, modules, fetch = async () => { throw Error('Unexpected network access'); }) {
+function load(path, modules, fetch = async () => { throw Error('Unexpected network access'); }, env={}) {
   const source = readFileSync(path, 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
@@ -14,7 +14,7 @@ function load(path, modules, fetch = async () => { throw Error('Unexpected netwo
   Function('exports', 'require', 'fetch', 'process', outputText)(exports, name => {
     assert.ok(name in modules, name);
     return modules[name];
-  }, fetch, { env: {} });
+  }, fetch, { env });
   return exports;
 }
 
@@ -303,4 +303,28 @@ test('public discovery limits location precision and query size', async () => {
   assert.deepEqual([w.lat,w.lng,w.distance,w.distance_km,w.eta,w.eta_minutes],[11.01,76.99,2,2,10,10]);
   assert.equal(w.upi_id,undefined);
   for (const param of ['limit=101','radius=101']) assert.equal((await nearby('lat=11&lng=77&'+param)).status,400);
+});
+
+test("GPS proximity does not advance booking lifecycle and stale writes are scoped",async()=>{
+ let write;const filters=[];
+ const db={from(table){return {
+  select(){return this;},eq(k,v){filters.push([table,k,v]);return this;},
+  maybeSingle(){return {data:table==="bookings"?{status:"en_route"}:{id:"tracking"}};},
+  single(){return {data:{status:"en_route",worker_lat:13,worker_lng:80,dest_lat:13,dest_lng:80,updated_at:"2026-12-28T00:00:00Z"}};},
+  update(v){write=v;return this;}
+ };}};
+ const api=load('src/app/api/tracking/route.ts',trackingModules(db));
+ const req=speed=>({cookies:{user:{sub:"worker",userType:"worker"}},json:async()=>({action:"update",bookingId:"b",lat:13,lng:80,speed})});
+ assert.equal((await api.POST(req(-1))).status,400);
+ const res=await api.POST(req(0));assert.equal(res.status,200);
+ assert.equal(write.status,"en_route");assert.equal((await res.json()).data.arrived,true);
+ assert.ok(filters.some(([table,k,v])=>table==="tracking_sessions"&&k==="worker_id"&&v==="worker"));
+ assert.ok(filters.some(([table,k])=>table==="tracking_sessions"&&k==="updated_at"));
+});
+
+test("unknown Razorpay key prefix fails closed without calling provider",async()=>{
+ const api=load("src/lib/razorpay.ts",{crypto},async()=>{throw Error("Unexpected network");},{NODE_ENV:"production",RAZORPAY_KEY_ID:"invalid_fixture",RAZORPAY_KEY_SECRET:"fixture"});
+ assert.equal(api.getRazorpayMode(),"unconfigured");
+ assert.equal(api.verifyPaymentSignature({razorpay_order_id:"order_fixture",razorpay_payment_id:"pay_fixture",razorpay_signature:crypto.createHmac("sha256","fixture").update("order_fixture|pay_fixture").digest("hex")}),false);
+ await assert.rejects(api.createEscrowOrder({bookingId:"fixture",amount:100,workerName:"Test",hirerName:"Test",description:"Test"}),/not configured/);
 });

@@ -19,10 +19,16 @@ export async function POST(req: NextRequest) {
 
     // Unsubscribe: clear the stored token
     if (body?.action === 'unsubscribe') {
+      if(typeof body.endpoint !== "string") return NextResponse.json({success:false,error:"Device endpoint required"},{status:400});
+      const {data:stored,error:readError}=await supabaseAdmin.from("users").select("fcm_token").eq("id",userId).maybeSingle();
+      if(readError) return NextResponse.json({success:false,error:"Could not read subscription"},{status:503});
+      let endpoint;
+      try{endpoint=parseBrowserSubscription(JSON.parse(stored?.fcm_token||"null"))?.endpoint;}catch{}
+      if(endpoint!==body.endpoint) return NextResponse.json({success:true,message:"This device is not registered"});
       const { error } = await supabaseAdmin
         .from('users')
         .update({ fcm_token: null })
-        .eq('id', userId);
+        .eq('id', userId).eq("fcm_token",stored!.fcm_token);
 
       if (error) {
         console.error('[notifications/subscribe unsubscribe error]', error);

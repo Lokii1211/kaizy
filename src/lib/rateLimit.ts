@@ -49,7 +49,7 @@ export function checkRateLimit(
     entry.lastRefill = now;
   }
 
-  if (entry.tokens > 0) {
+  if (entry.tokens >= 1) {
     entry.tokens--;
     return { allowed: true, remaining: entry.tokens, retryAfterMs: 0 };
   }

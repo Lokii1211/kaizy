@@ -110,7 +110,7 @@ export async function POST(request: NextRequest) {
     // ── UPDATE WORKER GPS LOCATION (With Mock & Velocity Defense) ──
     if (action === 'update') {
       const { bookingId, lat, lng, speed = 0, isMock = false, is_mock = false } = body;
-      if (!bookingId || !valid(lat,lng)) {
+      if (!bookingId || !valid(lat,lng) || !Number.isFinite(speed) || speed<0 || speed>250 || assigned.status!=="en_route") {
         return NextResponse.json({ success: false, error: 'bookingId, lat, lng required' }, { status: 400 });
       }
 
@@ -122,7 +122,7 @@ export async function POST(request: NextRequest) {
       const { data: session, error: fetchErr } = await supabase
         .from('tracking_sessions')
         .select('*')
-        .eq('booking_id', bookingId)
+        .eq('booking_id', bookingId).eq('worker_id',user.sub)
         .single();
 
       if (fetchErr || !session) {
@@ -153,7 +153,7 @@ export async function POST(request: NextRequest) {
       const heading = calculateHeading(session.worker_lat, session.worker_lng, lat, lng);
       const arrived = dist < 0.05; // < 50 metres
 
-      const { error: updateErr } = await supabase
+      const { data: updated, error: updateErr } = await supabase
         .from('tracking_sessions')
         .update({
           worker_lat: lat,
@@ -161,18 +161,17 @@ export async function POST(request: NextRequest) {
           heading,
           speed_kmh: speed,
           eta_minutes: arrived ? 0 : eta,
-          status: arrived ? 'arrived' : 'en_route',
-          arrived_at: arrived ? new Date().toISOString() : session.arrived_at,
+          status: 'en_route',
           updated_at: new Date().toISOString(),
         })
-        .eq('booking_id', bookingId);
+        .eq('booking_id', bookingId).eq('worker_id',user.sub).eq('status','en_route').eq('updated_at',session.updated_at).select('id').maybeSingle();
 
-      if (updateErr) return NextResponse.json({success:false,error:"Location update failed"},{status:503});
+      if (updateErr || !updated) return NextResponse.json({success:false,error:"Location update failed"},{status:503});
 
       return NextResponse.json({
         success: true,
         data: {
-          bookingId, status: arrived ? 'arrived' : 'en_route',
+          bookingId, status: 'en_route',
           worker: { lat, lng, heading, speed: Math.round(speed) },
           eta: arrived ? 0 : eta,
           distanceKm: Math.round(dist * 100) / 100,

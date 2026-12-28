@@ -66,7 +66,7 @@ export async function subscribeToPush(): Promise<boolean> {
       return false;
     }
 
-    return true;
+    return (await response.json()).success===true;
   } catch (error) {
     console.error('[push] subscribeToPush error:', error);
     return false;
@@ -83,15 +83,16 @@ export async function unsubscribeFromPush(): Promise<boolean> {
     const registration = await Promise.race([navigator.serviceWorker.ready,new Promise<never>((_,reject)=>setTimeout(()=>reject(Error("Service worker not ready")),8000))]);
     const subscription = await registration.pushManager.getSubscription();
 
-    if (subscription && !(await subscription.unsubscribe())) return false;
+    if (!subscription) return true;
 
     const response=await fetch('/api/notifications/subscribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'unsubscribe' }),
+      body: JSON.stringify({ action: 'unsubscribe', endpoint: subscription.endpoint }),
     });
 
-    return response.ok && (await response.json()).success===true;
+    if (!response.ok || (await response.json()).success!==true) return false;
+    return subscription.unsubscribe();
   } catch (error) {
     console.error('[push] unsubscribeFromPush error:', error);
     return false;

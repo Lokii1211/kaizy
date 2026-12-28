@@ -24,7 +24,7 @@ export function getRazorpayMode(): RazorpayMode {
   }
   if (RAZORPAY_KEY_ID.startsWith("rzp_test_")) return "test";
   if (RAZORPAY_KEY_ID.startsWith("rzp_live_")) return "live";
-  return "test";
+  return "unconfigured";
 }
 
 export function isTestMode(): boolean {
@@ -157,7 +157,7 @@ export function verifyPaymentSignature(params: VerifyPaymentParams): boolean {
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
-  if (!RAZORPAY_KEY_SECRET) return false;
+  if (!["test","live"].includes(getRazorpayMode())) return false;
   const body = `${razorpay_order_id}|${razorpay_payment_id}`;
   const expectedSignature = crypto
     .createHmac("sha256", RAZORPAY_KEY_SECRET)
