@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/supabase';
 import { getUserFromRequest } from '@/lib/auth';
+import { normalizeEmail,isValidEmail,verifyPassword } from '@/lib/password';
+import { rateLimits } from '@/lib/rateLimit';
 
 // ═══════════════════════════════════════════════════════
 // GET /api/auth/me
@@ -117,9 +119,25 @@ export async function PATCH(req: NextRequest) {
 
     // Build users table update
     const userUpdate: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (name !== undefined) userUpdate.name = name.trim() || null;
-    if (email !== undefined) userUpdate.email = email.trim() || null;
-    if (company_name !== undefined) userUpdate.company_name = company_name.trim() || null;
+    if (name !== undefined) {
+      if(typeof name!=="string"||!name.trim()||name.trim().length>100)return NextResponse.json({success:false,error:"Invalid name"},{status:400});
+      userUpdate.name=name.trim();
+    }
+    if(email!==undefined){
+      const normalized=normalizeEmail(email);
+      if(!isValidEmail(normalized))return NextResponse.json({success:false,error:"Invalid email"},{status:400});
+      if(!rateLimits.auth("profile-email:"+userId).allowed)return NextResponse.json({success:false,error:"Too many attempts"},{status:429});
+      const {data:current,error}=await supabaseAdmin.from("users").select("email,password_hash").eq("id",userId).maybeSingle();
+      if(error||!current)return NextResponse.json({success:false,error:"Profile unavailable"},{status:503});
+      if(normalized!==normalizeEmail(current.email)){
+        if(typeof body.currentPassword!=="string"||body.currentPassword.length>128||!await verifyPassword(body.currentPassword,current.password_hash))return NextResponse.json({success:false,error:"Current password required"},{status:403});
+        userUpdate.email=normalized;
+      }
+    }
+    if(company_name!==undefined){
+      if(typeof company_name!=="string"||company_name.trim().length>150)return NextResponse.json({success:false,error:"Invalid company"},{status:400});
+      userUpdate.company_name=company_name.trim()||null;
+    }
     if (language !== undefined) userUpdate.language = language;
     if (city !== undefined) userUpdate.city = city.trim() || null;
     if (phone_secondary !== undefined) userUpdate.phone_secondary = phone_secondary.trim() || null;
@@ -136,6 +154,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Worker-specific updates
+    if (upi_id !== undefined && (jwtPayload.userType !== 'worker' || typeof upi_id !== 'string' || upi_id.length>100 || (upi_id.trim() && !/^[^\s@]+@[^\s@]+$/.test(upi_id.trim()))))return NextResponse.json({success:false,error:'Invalid UPI details'},{status:400});
     if (jwtPayload.userType === 'worker' && upi_id !== undefined) {
       const { data: saved, error } = await supabaseAdmin
         .from('worker_profiles')

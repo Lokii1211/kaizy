@@ -90,7 +90,7 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   }
   const db={
     from(n){
-      let rows=table(n),patch,one=false;
+      let rows=table(n),patch,one=false,remove=false;
       const enrich=r=>({...r,users:table("users").find(u=>u.id===r.id),jobs:table("jobs").find(j=>j.id===r.job_id)});
       const filter=f=>{rows=rows.filter(f);return q;};
       const q={
@@ -102,8 +102,8 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
         in(k,vs){return filter(r=>vs.includes(r[k]));},gt(k,v){return filter(r=>r[k]>v);},
         gte(k,v){return filter(r=>r[k]>=v);},lte(k,v){return filter(r=>r[k]<=v);},
         insert(x){rows=[x].flat().map(r=>add(n,r));return q;},upsert(x){if(n==="worker_profiles"&&x.id&&rows.some(r=>r.id===x.id)){Object.assign(rows.find(r=>r.id===x.id),x);return q;}return q.insert(x);},
-        update(x){patch=x;return q;},
-        then(ok){if(patch)rows.forEach(r=>Object.assign(r,patch));const result=rows.map(enrich);ok({data:one?result[0]??null:result,count:result.length});}
+        update(x){patch=x;return q;},delete(){remove=true;return q;},
+        then(ok){if(patch)rows.forEach(r=>Object.assign(r,patch));const result=rows.map(enrich);if(remove)tables[n]=table(n).filter(r=>!rows.includes(r));ok({data:one?result[0]??null:result,count:result.length});}
       };
       return q;
     },
@@ -125,6 +125,7 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
     const {modules,cookies}=fixtures(db);
     modules["@/lib/auth"]=load("lib/auth",{jose,"./supabase":modules["@/lib/supabase"]});
     modules["@/lib/otp"]={normalizePhone:v=>v};
+    modules["@/lib/ops"]={uuid:v=>typeof v==="string"&&/^[0-9a-f-]{36}$/i.test(v)};
     modules["@/lib/api-errors"].dbUnavailableIfUnconfigured=()=>null;
     modules["@/lib/razorpay"]={getRazorpayMode:()=>"test",isDummyOrderId:()=>false,
       createEscrowOrder:async({amount})=>({orderId:"order_fixture",amountPaise:amount*100,currency:"INR",mode:"test",testMode:true}),
@@ -142,12 +143,12 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
       return result;
     };
   }
-  const customer=client(),worker=client();
+  const customer=client(),worker=client();let customerPassword;
   for(const [actor,userType,phone] of [[worker,"worker","9000000001"],[customer,"hirer","9000000002"]]){
     const details={name:"QA "+userType,userType,phone,email:userType+"@example.invalid",password:crypto.randomBytes(16).toString("hex")+"A1!",skills:["plumber"],language:userType==="worker"?"ta":"xx"};
     await actor("auth/signup",details);
     assert.equal(table("users").find(u=>u.user_type===userType).language,userType==="worker"?"ta":"en");
-    const {password,email}=details;
+    const {password,email}=details;if(userType==="hirer")customerPassword=password;
     await actor("auth/logout",{});
     await actor("auth/profile",{name:"Logged out"},401);
     await actor("auth/login",{phone,password:"wrong"},401);
@@ -162,7 +163,8 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   const workerId=table("worker_profiles")[0].id;
   const point={lat:11.01,lng:76.95,address:"Fixture only",trade:"plumber"};
   await customer("auth/profile",{...point,name:"QA customer"});
-  await customer("auth/me",{name:"QA updated",email:"qa-updated@example.invalid",company_name:"Fixture business"},200,"PATCH");
+  await customer("auth/me",{email:"qa-updated@example.invalid"},403,"PATCH");
+  await customer("auth/me",{name:"QA updated",email:" QA-UPDATED@example.invalid ",company_name:"Fixture business",currentPassword:customerPassword},200,"PATCH");
   const ownProfile=(await customer("auth/me")).data;
   assert.equal(ownProfile.name,"QA updated");
   assert.equal(ownProfile.email,"qa-updated@example.invalid");
@@ -170,6 +172,14 @@ test("two sessions: profile, scheduled visit, chat, tracking, quote, checkout, r
   assert.notEqual((await worker("auth/me")).data.email,ownProfile.email);
 
   assert.equal(table("saved_locations")[0].latitude,point.lat);
+  const address=(await customer("saved-addresses",{label:"Work",address:"Isolated fixture",latitude:11,longitude:77})).data;
+  assert.ok((await customer("saved-addresses")).data.some(r=>r.id===address.id));
+  assert.equal((await worker("saved-addresses")).data.length,0);
+  await worker("saved-addresses",{id:address.id,label:"Work",address:"Wrong owner"},404);
+  await worker("saved-addresses?id="+address.id,undefined,404,"DELETE");
+  await customer("saved-addresses",{id:address.id,label:"Work",address:"Updated fixture"});
+  await customer("saved-addresses?id="+address.id,undefined,200,"DELETE");
+  assert.ok(!(await customer("saved-addresses")).data.some(r=>r.id===address.id));
   const registration={name:"QA worker",trade:"plumber",pricing:[{problem_type:"tap",price_min:300,price_max:400}]};
   await customer("auth/register-worker",registration,403);
   await worker("auth/register-worker",registration);
